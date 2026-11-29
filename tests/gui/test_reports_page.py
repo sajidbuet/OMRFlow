@@ -285,10 +285,15 @@ class TestGeneration:
         assert list(reports_page._output_dir().glob("*.xlsx"))
 
     def test_an_existing_output_file_is_not_silently_overwritten(
-        self, qtbot, reports_page: ReportsPage, result_template_path: Path
+        self, qtbot, reports_page: ReportsPage, result_template_path: Path, monkeypatch
     ):
         reports_page.set_table.selectRow(0)
         associate(reports_page, "A", result_template_path)
+        asked = []
+        monkeypatch.setattr(
+            reports_page, "_prompt_existing_outputs",
+            lambda existing: asked.append(existing) or "keep",
+        )
 
         with qtbot.waitSignal(reports_page.reports_generated, timeout=15_000):
             reports_page.generate_selected_xlsx()
@@ -301,6 +306,84 @@ class TestGeneration:
         assert len(second_files) == len(first_files) + 1
         for path in first_files:
             assert path.exists(), "the first file was not overwritten or removed"
+        assert len(asked) == 1, "the second generation asked about the first file"
+
+    def test_replace_removes_the_earlier_export_after_success(
+        self, qtbot, reports_page: ReportsPage, result_template_path: Path, monkeypatch
+    ):
+        reports_page.set_table.selectRow(0)
+        associate(reports_page, "A", result_template_path)
+        with qtbot.waitSignal(reports_page.reports_generated, timeout=15_000):
+            reports_page.generate_selected_xlsx()
+        (first,) = reports_page._output_dir().glob("*.xlsx")
+
+        monkeypatch.setattr(reports_page, "_prompt_existing_outputs", lambda _e: "replace")
+        with qtbot.waitSignal(reports_page.reports_generated, timeout=15_000):
+            assert reports_page.generate_selected_xlsx()
+        remaining = list(reports_page._output_dir().glob("*.xlsx"))
+        assert len(remaining) == 1
+        assert not first.exists()
+        assert "Replaced 1 earlier file" in reports_page.generation_status_label.text()
+
+    def test_cancel_at_the_question_generates_nothing(
+        self, qtbot, reports_page: ReportsPage, result_template_path: Path, monkeypatch
+    ):
+        reports_page.set_table.selectRow(0)
+        associate(reports_page, "A", result_template_path)
+        with qtbot.waitSignal(reports_page.reports_generated, timeout=15_000):
+            reports_page.generate_selected_xlsx()
+        before = set(reports_page._output_dir().glob("*.xlsx"))
+
+        monkeypatch.setattr(reports_page, "_prompt_existing_outputs", lambda _e: "cancel")
+        assert not reports_page.generate_selected_xlsx()
+        assert set(reports_page._output_dir().glob("*.xlsx")) == before
+
+    def test_the_status_names_the_file_it_wrote(
+        self, qtbot, reports_page: ReportsPage, result_template_path: Path
+    ):
+        reports_page.set_table.selectRow(0)
+        associate(reports_page, "A", result_template_path)
+        with qtbot.waitSignal(reports_page.reports_generated, timeout=15_000):
+            reports_page.generate_selected_xlsx()
+        (written,) = reports_page._output_dir().glob("*.xlsx")
+        text = reports_page.generation_status_label.text()
+        assert written.name in text
+        assert "Saved in" in text
+
+    def test_preview_opens_a_draft_outside_the_exports_folder(
+        self, qtbot, reports_page: ReportsPage, result_template_path: Path,
+        monkeypatch, tmp_path
+    ):
+        from omr_scanner.gui.reports import page as page_module
+
+        reports_page.set_table.selectRow(0)
+        associate(reports_page, "A", result_template_path)
+        monkeypatch.setattr(reports_page, "_preview_dir", lambda: tmp_path)
+        opened = []
+        monkeypatch.setattr(
+            page_module.QDesktopServices, "openUrl", lambda url: opened.append(url)
+        )
+        with qtbot.waitSignal(reports_page.reports_generated, timeout=15_000):
+            assert reports_page.preview_selected()
+        assert not list(reports_page._output_dir().glob("*.xlsx"))
+        (draft,) = tmp_path.glob("*_Preview_*.xlsx")
+        assert len(opened) == 1
+        assert opened[0].toLocalFile().replace("\\", "/").lower() == draft.as_posix().lower()
+
+    def test_generate_pdf_without_libreoffice_explains_and_writes_nothing(
+        self, reports_page: ReportsPage, result_template_path: Path, monkeypatch
+    ):
+        from omr_scanner.reporting import pdf
+
+        reports_page.set_table.selectRow(0)
+        associate(reports_page, "A", result_template_path)
+        monkeypatch.setattr(pdf, "detect_exporter", lambda *_a: pdf.UnavailablePdfExporter())
+        shown = []
+        monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.text()) or 0)
+
+        assert not reports_page.generate_selected_pdf()
+        assert shown and "LibreOffice" in shown[0]
+        assert not list(reports_page._output_dir().glob("*"))
 
     def test_generate_all_sets_reports_a_summary_without_a_blocking_dialog(
         self, qtbot, reports_page: ReportsPage, monkeypatch

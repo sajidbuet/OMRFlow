@@ -42,7 +42,7 @@ class ReportJob:
     """
 
     set_code: str
-    kind: str  # "xlsx", "pdf_rollwise", "pdf_meritwise"
+    kind: str  # "xlsx", "pdf" (Rollwise + Meritwise), "pdf_rollwise", "pdf_meritwise"
     set_id: str = ""
 
 
@@ -87,6 +87,7 @@ class ReportGenerationWorker(QThread):
         computed_by: str = "",
         final: bool = True,
         acknowledge_incomplete: bool = False,
+        output_label: str | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -103,6 +104,8 @@ class ReportGenerationWorker(QThread):
         # The operator's explicit *Export incomplete results*; see
         # report_store.generate_xlsx. Never set without their say-so.
         self._acknowledge_incomplete = acknowledge_incomplete
+        # File-name label for XLSX jobs ("Preview"); None keeps the default.
+        self._output_label = output_label
         self._cancelled = False
 
     def cancel(self) -> None:
@@ -111,16 +114,16 @@ class ReportGenerationWorker(QThread):
 
     def run(self) -> None:
         """Generate every requested job in order. Runs on the worker thread."""
-        outcomes = []
+        outcomes: list[GenerationOutcome] = []
         total = len(self._jobs)
         try:
             for index, job in enumerate(self._jobs, start=1):
                 if self._cancelled:
                     break
-                outcome = self._run_one(job)
-                if outcome is None:
+                produced = self._run_one(job)
+                if produced is None:
                     continue
-                outcomes.append(outcome)
+                outcomes.extend(produced)
                 self.progressed.emit(index, total)
         except OMRScannerError as exc:
             _LOGGER.warning("Report generation failed: %s", type(exc).__name__)
@@ -141,7 +144,7 @@ class ReportGenerationWorker(QThread):
             return
         self.ready.emit(ReportRunResult(outcomes=tuple(outcomes)))
 
-    def _run_one(self, job: ReportJob) -> GenerationOutcome | None:
+    def _run_one(self, job: ReportJob) -> tuple[GenerationOutcome, ...] | None:
         """Generate one job, against **its own set's** roster and template.
 
         A job carrying a ``set_id`` goes through
@@ -157,11 +160,14 @@ class ReportGenerationWorker(QThread):
         from omr_scanner.services import report_store
 
         if job.kind == "xlsx" and job.set_id:
-            return report_store.generate_for_set(
-                self._database, job.set_id, self._batch_id, self._template,
-                project_name=self._project_name, output_dir=self._output_dir,
-                computed_by=self._computed_by, final=self._final,
-                acknowledge_incomplete=self._acknowledge_incomplete,
+            return (
+                report_store.generate_for_set(
+                    self._database, job.set_id, self._batch_id, self._template,
+                    project_name=self._project_name, output_dir=self._output_dir,
+                    computed_by=self._computed_by, final=self._final,
+                    acknowledge_incomplete=self._acknowledge_incomplete,
+                    output_label=self._output_label,
+                ),
             )
 
         roster_id, refusal = self._roster_id_for(job)
@@ -169,28 +175,40 @@ class ReportGenerationWorker(QThread):
             if refusal:
                 # §15: say which set cannot be generated and why, rather than
                 # letting the job disappear from the run's summary.
-                return report_store.GenerationOutcome(
-                    report_id=0, set_code=job.set_code, report_type=job.kind,
-                    status="blocked", warnings=(refusal,),
+                return (
+                    report_store.GenerationOutcome(
+                        report_id=0, set_code=job.set_code, report_type=job.kind,
+                        status="blocked", warnings=(refusal,),
+                    ),
                 )
             return None
 
         if job.kind == "xlsx":
-            return report_store.generate_xlsx(
-                self._database, roster_id, self._batch_id, self._template,
-                job.set_code, project_name=self._project_name,
-                output_dir=self._output_dir, computed_by=self._computed_by,
-                final=self._final,
-                acknowledge_incomplete=self._acknowledge_incomplete,
+            return (
+                report_store.generate_xlsx(
+                    self._database, roster_id, self._batch_id, self._template,
+                    job.set_code, project_name=self._project_name,
+                    output_dir=self._output_dir, computed_by=self._computed_by,
+                    final=self._final,
+                    acknowledge_incomplete=self._acknowledge_incomplete,
+                    output_label=self._output_label,
+                ),
             )
 
-        label = "Rollwise" if job.kind == "pdf_rollwise" else "Meritwise"
-        return report_store.generate_pdf(
+        labels = {
+            "pdf": ("Rollwise", "Meritwise"),
+            "pdf_rollwise": ("Rollwise",),
+            "pdf_meritwise": ("Meritwise",),
+        }[job.kind]
+        return report_store.generate_pdfs(
             self._database, roster_id, self._batch_id, self._template,
             job.set_code, project_name=self._project_name,
             output_dir=self._output_dir,
-            sheet_name=self._sheet_name_for(job.set_code, label, job.set_id),
-            report_label=label, pdf_exporter=self._pdf_exporter,
+            sheets=tuple(
+                (label, self._sheet_name_for(job.set_code, label, job.set_id))
+                for label in labels
+            ),
+            pdf_exporter=self._pdf_exporter,
             computed_by=self._computed_by, final=self._final,
             acknowledge_incomplete=self._acknowledge_incomplete,
         )

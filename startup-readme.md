@@ -36,6 +36,18 @@ git --version
   <https://www.python.org/downloads/windows/> and tick
   *Add python.exe to PATH* during setup.
 
+### LibreOffice (needed for PDF reports)
+
+PDF export in step 9 (*Reports*) converts the generated workbook with
+LibreOffice. XLSX reports work without it; *Generate PDF* does not.
+
+```powershell
+winget install --id TheDocumentFoundation.LibreOffice -e --source winget
+```
+
+OMRFlow looks for `soffice.exe` on `PATH` and in
+`C:\Program Files\LibreOffice\program\`. Restart OMRFlow after installing.
+
 The Python dependencies (PySide6, OpenCV, NumPy, pandas, openpyxl, …) are
 installed by `pip` in step 2; nothing else needs installing by hand.
 

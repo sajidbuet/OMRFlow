@@ -130,6 +130,16 @@ def column_letter(index: int) -> str:
     return letters
 
 
+EXCEL_2010_FUNCTION_PREFIX = "_xlfn."
+"""How a workbook file must spell a function added after Excel 2007.
+
+``RANK.EQ``, ``MODE.SNGL`` and ``STDEV.S`` (Excel 2010) are stored in the
+file as ``_xlfn.RANK.EQ`` and so on - Excel itself writes them that way and
+shows ``#NAME?`` for the bare name until the cell is re-entered. Excel and
+LibreOffice display the function without the prefix. Verified with Excel:
+the bare ``RANK.EQ`` this module wrote before evaluated to ``#NAME?``."""
+
+
 def rank_formula(
     *,
     marks_column: str,
@@ -175,7 +185,8 @@ def rank_formula(
     )
     return (
         f"=IF(OR({absence_checks}),\"{ABSENT_RANK_DISPLAY}\","
-        f"IF(ISNUMBER({cell}),RANK.EQ({cell},{value_range},0),\"\"))"
+        f"IF(ISNUMBER({cell}),{EXCEL_2010_FUNCTION_PREFIX}RANK.EQ("
+        f"{cell},{value_range},0),\"\"))"
     )
 
 

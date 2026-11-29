@@ -23,10 +23,13 @@ from __future__ import annotations
 
 import html
 import logging
+import tempfile
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
@@ -63,8 +66,6 @@ from omr_scanner.services import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from pathlib import Path
-
     from omr_scanner.domain.reporting import ReadinessReport
     from omr_scanner.domain.template import OmrTemplate
     from omr_scanner.gui.pages.catalog import WorkflowPageSpec
@@ -210,6 +211,11 @@ class ReportsPage(WorkflowPage):
         self._worker: ReportGenerationWorker | None = None
         self._workers: list[ReportGenerationWorker] = []
         self._closing = False
+        # Earlier exports the operator chose to replace, per set code; removed
+        # once that set's new outputs exist (see _on_generated).
+        self._pending_replace: dict[str, tuple[Path, ...]] = {}
+        # Whether the finished run is a preview to open for the operator.
+        self._open_on_finish = False
 
         self.body.addWidget(self._build_exam_heading())
         self.body.addWidget(self._build_command_bar())
@@ -275,8 +281,10 @@ class ReportsPage(WorkflowPage):
         self.preview_button = QPushButton(load_icon("scan"), "Preview")
         self.preview_button.setObjectName("previewResultButton")
         self.preview_button.setToolTip(
-            "Generate a draft. Every readiness issue is shown as a warning "
-            "rather than blocking - a preview may look incomplete."
+            "Open a draft of the selected set's workbook in your spreadsheet "
+            "application. Every readiness issue is shown as a warning rather "
+            "than blocking - a preview may look incomplete. Drafts are kept in "
+            "a temporary folder, not in the project's exports."
         )
         self.preview_button.clicked.connect(self.preview_selected)
         layout.addWidget(self.preview_button)
@@ -288,6 +296,10 @@ class ReportsPage(WorkflowPage):
 
         self.generate_pdf_button = QPushButton(load_icon("save"), "Generate PDF")
         self.generate_pdf_button.setObjectName("generatePdfButton")
+        self.generate_pdf_button.setToolTip(
+            "Generate the selected set's Rollwise and Meritwise PDFs "
+            "(requires LibreOffice)."
+        )
         self.generate_pdf_button.clicked.connect(self.generate_selected_pdf)
         layout.addWidget(self.generate_pdf_button)
 
@@ -311,6 +323,10 @@ class ReportsPage(WorkflowPage):
         self.generation_status_label.setObjectName("generationStatusLabel")
         self.generation_status_label.setWordWrap(True)
         self.generation_status_label.setTextFormat(Qt.TextFormat.RichText)
+        self.generation_status_label.setOpenExternalLinks(True)
+        self.generation_status_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextBrowserInteraction
+        )
         layout.addWidget(self.generation_status_label)
         return panel
 
@@ -1083,7 +1099,15 @@ class ReportsPage(WorkflowPage):
         return self._acknowledge_if_needed(rows)
 
     def _run_jobs(
-        self, jobs: list[ReportJob], *, final: bool, acknowledge_incomplete: bool = False
+        self,
+        jobs: list[ReportJob],
+        *,
+        final: bool,
+        acknowledge_incomplete: bool = False,
+        output_dir: Path | None = None,
+        output_label: str | None = None,
+        replace: dict[str, tuple[Path, ...]] | None = None,
+        open_result: bool = False,
     ) -> bool:
         database = self.database
         if database is None or self.state.batch_id is None or self.state.template is None:
@@ -1106,11 +1130,16 @@ class ReportsPage(WorkflowPage):
 
         if self._worker is not None and self._worker.isRunning():
             self._worker.ready.disconnect()
+        self._pending_replace = dict(replace or {})
+        self._open_on_finish = open_result
+        self.generation_status_label.setText("Generating...")
         worker = ReportGenerationWorker(
             database, self.state.roster_id, self.state.batch_id, self.state.template, jobs,
-            project_name=self.state.project_name, output_dir=self._output_dir(),
+            project_name=self.state.project_name,
+            output_dir=output_dir or self._output_dir(),
             pdf_exporter=detect_exporter(), computed_by=self.state.reviewer, final=final,
-            acknowledge_incomplete=acknowledge_incomplete, parent=self,
+            acknowledge_incomplete=acknowledge_incomplete, output_label=output_label,
+            parent=self,
         )
         worker.ready.connect(self._on_generated)
         worker.progressed.connect(self._on_progress)
@@ -1146,72 +1175,255 @@ class ReportsPage(WorkflowPage):
         self.generate_pdf_button.setEnabled(True)
         self.generate_all_button.setEnabled(True)
         self.refresh_table()
-        self.generation_status_label.setText(self._generation_summary_text(result))
+        replaced = self._remove_replaced(result)
+        self.generation_status_label.setText(
+            self._generation_summary_text(result, replaced)
+        )
+        if self._open_on_finish:
+            self._open_on_finish = False
+            opened = next((item for item in result.outcomes if item.ok), None)
+            if opened is not None and opened.output_path is not None:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(opened.output_path)))
         if result.ok:
             self.reports_generated.emit()
 
-    def _generation_summary_text(self, result: ReportRunResult) -> str:
-        """One line per job, coloured to flag anything that needs attention."""
-        if not result.ok:
-            return (
-                f"<span style='color:#a4262c'><b>Report generation failed:</b> "
-                f"{result.error}</span>"
-            )
-        lines = []
+    def _remove_replaced(
+        self, result: ReportRunResult
+    ) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+        """Delete the earlier exports of every set whose new outputs all exist.
+
+        A set with any failed or blocked job keeps its earlier files - the
+        operator asked to *replace* them, which a failed run did not do.
+        Returns ``(removed, not_removed)``.
+        """
+        pending, self._pending_replace = self._pending_replace, {}
+        if not pending:
+            return (), ()
+        by_set: dict[str, list[bool]] = {}
+        produced = set()
         for outcome in result.outcomes:
-            if outcome.ok:
-                lines.append(f"Set {outcome.set_code} ({outcome.report_type}): done")
+            by_set.setdefault(outcome.set_code, []).append(outcome.ok)
+            if outcome.output_path is not None:
+                produced.add(Path(outcome.output_path).resolve())
+        doomed = [
+            path
+            for code, paths in pending.items()
+            if by_set.get(code) and all(by_set[code])
+            for path in paths
+            if path.resolve() not in produced
+        ]
+        return report_store.remove_outputs(doomed)
+
+    _REPORT_TYPE_LABELS = {  # noqa: RUF012 - read-only lookup
+        "xlsx": "XLSX",
+        "pdf_rollwise": "PDF Rollwise",
+        "pdf_meritwise": "PDF Meritwise",
+    }
+
+    @staticmethod
+    def _file_link(path: Path, text: str | None = None) -> str:
+        url = QUrl.fromLocalFile(str(path)).toString()
+        label = html.escape(text if text is not None else path.name)
+        return f"<a href='{html.escape(url, quote=True)}'>{label}</a>"
+
+    def _generation_summary_text(
+        self,
+        result: ReportRunResult,
+        replaced: tuple[tuple[Path, ...], tuple[Path, ...]] = ((), ()),
+    ) -> str:
+        """One line per job - its file, or why there is none - then warnings."""
+        red = "<span style='color:#a4262c'>{}</span>"
+        lines = []
+        if not result.ok:
+            lines.append(
+                red.format(f"<b>Report generation failed:</b> {html.escape(result.error)}")
+            )
+        folders: list[Path] = []
+        for outcome in result.outcomes:
+            kind = self._REPORT_TYPE_LABELS.get(outcome.report_type, outcome.report_type)
+            head = f"Set {html.escape(outcome.set_code)} ({kind})"
+            if outcome.ok and outcome.output_path is not None:
+                path = Path(outcome.output_path)
+                lines.append(f"{head}: saved {self._file_link(path)}")
+                if path.parent not in folders:
+                    folders.append(path.parent)
+                lines.extend(
+                    f"&nbsp;&nbsp;&#9888; {html.escape(warning)}"
+                    for warning in outcome.warnings
+                )
             elif outcome.status == "blocked":
                 # §15: the refusal already names the set and what is missing,
                 # so show it rather than a generic "not ready".
                 reason = outcome.warnings[0] if outcome.warnings else "not ready"
-                lines.append(
-                    f"<span style='color:#a4262c'>Set {outcome.set_code}: "
-                    f"blocked - {reason}</span>"
-                )
+                lines.append(red.format(f"{head}: blocked - {html.escape(reason)}"))
             elif outcome.status == "cancelled":
-                lines.append(f"Set {outcome.set_code}: cancelled")
+                lines.append(f"{head}: cancelled")
             else:
-                lines.append(
-                    f"<span style='color:#a4262c'>Set {outcome.set_code}: failed</span>"
+                reason = outcome.warnings[0] if outcome.warnings else "unknown error"
+                lines.append(red.format(f"{head}: failed - {html.escape(reason)}"))
+        lines.extend(
+            f"Saved in {self._file_link(folder, str(folder))}" for folder in folders
+        )
+        removed, kept = replaced
+        if removed:
+            lines.append(f"Replaced {len(removed)} earlier file(s).")
+        if kept:
+            names = ", ".join(html.escape(path.name) for path in kept)
+            lines.append(
+                red.format(
+                    f"Could not remove {len(kept)} earlier file(s) - close them in "
+                    f"other programs and delete them by hand: {names}"
                 )
+            )
         return "<br>".join(lines)
 
     def _jobs_for(self, row: SetRow, kinds: tuple[str, ...]) -> list[ReportJob]:
         """One job per kind, carrying the row's own set identity (§13)."""
         return [ReportJob(row.set_code, kind, set_id=row.set_id) for kind in kinds]
 
+    def _preview_dir(self) -> Path:
+        """Where previews go: a temporary folder, never the project's exports."""
+        directory = Path(tempfile.gettempdir()) / "OMRFlow-previews"
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
     def preview_selected(self) -> bool:
-        """Generate a non-blocking draft of the selected set."""
+        """Generate a non-blocking draft of the selected set and open it."""
         row = self.selected_overview()
         if row is None:
             return False
-        return self._run_jobs(self._jobs_for(row, ("xlsx",)), final=False)
+        return self._run_jobs(
+            self._jobs_for(row, ("xlsx",)), final=False,
+            output_dir=self._preview_dir(), output_label="Preview", open_result=True,
+        )
+
+    def _pdf_engine_available(self) -> bool:
+        """Whether PDF export can run; tells the operator how to fix it if not."""
+        from omr_scanner.reporting.pdf import detect_exporter
+
+        if detect_exporter().is_available():
+            return True
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Critical)
+        box.setWindowTitle("LibreOffice required")
+        box.setText("PDF export needs LibreOffice, which was not found on this computer.")
+        box.setInformativeText(
+            "Install LibreOffice, then restart OMRFlow. In PowerShell:\n\n"
+            "winget install --id TheDocumentFoundation.LibreOffice -e\n\n"
+            "or download it from https://www.libreoffice.org/download/\n\n"
+            "Until then, use Generate XLSX and print or save as PDF from your "
+            "spreadsheet application."
+        )
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        box.exec()
+        return False
+
+    def _prompt_existing_outputs(self, existing: dict[str, tuple[Path, ...]]) -> str:
+        """Ask what to do with earlier exports: ``replace``, ``keep`` or ``cancel``."""
+        count = sum(len(paths) for paths in existing.values())
+        listing = "\n".join(
+            f"Set {code}: {path.name}" for code, paths in existing.items() for path in paths
+        )
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Earlier exports exist")
+        box.setText(
+            f"{count} earlier export file(s) already exist for "
+            f"{'this set' if len(existing) == 1 else 'these sets'}."
+        )
+        box.setInformativeText(
+            "Replace deletes them once the new files have been generated. "
+            "Keep both leaves them in place beside the new, date-stamped files."
+        )
+        box.setDetailedText(listing)
+        replace = box.addButton("Replace", QMessageBox.ButtonRole.DestructiveRole)
+        keep = box.addButton("Keep both", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(keep)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is replace:
+            return "replace"
+        if clicked is keep:
+            return "keep"
+        return "cancel"
+
+    def _resolve_existing_outputs(
+        self, rows: list[SetRow], report_types: tuple[str, ...]
+    ) -> dict[str, tuple[Path, ...]] | None:
+        """Ask about earlier exports of ``rows``; ``None`` means cancel.
+
+        Returns the files to replace - empty when there are none, or when the
+        operator keeps both. *Replace* is refused while any of those files is
+        open in another program, rather than leaving it half done.
+        """
+        if self.database is None or self.state.session is None:
+            return {}
+        existing = report_store.existing_outputs(
+            self.database, [row.set_code for row in rows], report_types, self._output_dir()
+        )
+        if not existing:
+            return {}
+        choice = self._prompt_existing_outputs(existing)
+        if choice == "cancel":
+            return None
+        if choice == "keep":
+            return {}
+        locked = report_store.locked_outputs(
+            [path for paths in existing.values() for path in paths]
+        )
+        if locked:
+            QMessageBox.warning(
+                self,
+                "Files are open",
+                "These files are open in another program (for example Excel) and "
+                "cannot be replaced. Close them and try again:\n\n"
+                + "\n".join(path.name for path in locked),
+            )
+            return None
+        return existing
 
     def generate_selected_xlsx(self) -> bool:
         """Generate the selected set's final XLSX report."""
         row = self.selected_overview()
         if row is None:
             return False
+        replace = self._resolve_existing_outputs([row], ("xlsx",))
+        if replace is None:
+            return False
         acknowledged = self._final_acknowledgement([row])
         if acknowledged is None:
             return False
         return self._run_jobs(
-            self._jobs_for(row, ("xlsx",)), final=True, acknowledge_incomplete=acknowledged
+            self._jobs_for(row, ("xlsx",)), final=True,
+            acknowledge_incomplete=acknowledged, replace=replace,
         )
 
     def generate_selected_pdf(self) -> bool:
-        """Generate both Rollwise and Meritwise PDFs for the selected set."""
+        """Generate both Rollwise and Meritwise PDFs for the selected set.
+
+        Both come from one freshly generated workbook, which is itself kept
+        as the set's XLSX export. Without LibreOffice nothing is generated and
+        the operator is told how to install it.
+        """
         row = self.selected_overview()
         if row is None:
+            return False
+        if not self._pdf_engine_available():
+            return False
+        replace = self._resolve_existing_outputs(
+            [row], ("xlsx", "pdf_rollwise", "pdf_meritwise")
+        )
+        if replace is None:
             return False
         acknowledged = self._final_acknowledgement([row])
         if acknowledged is None:
             return False
         return self._run_jobs(
-            self._jobs_for(row, ("pdf_rollwise", "pdf_meritwise")),
+            self._jobs_for(row, ("pdf",)),
             final=True,
             acknowledge_incomplete=acknowledged,
+            replace=replace,
         )
 
     def generate_all_sets(self) -> bool:
@@ -1224,10 +1436,15 @@ class ReportsPage(WorkflowPage):
         jobs = [
             job for row in self.state.sets for job in self._jobs_for(row, ("xlsx",))
         ]
+        replace = self._resolve_existing_outputs(list(self.state.sets), ("xlsx",))
+        if replace is None:
+            return False
         acknowledged = self._final_acknowledgement(list(self.state.sets))
         if acknowledged is None:
             return False
-        return self._run_jobs(jobs, final=True, acknowledge_incomplete=acknowledged)
+        return self._run_jobs(
+            jobs, final=True, acknowledge_incomplete=acknowledged, replace=replace
+        )
 
     # ------------------------------------------------------------------
     # Enablement and lifetime

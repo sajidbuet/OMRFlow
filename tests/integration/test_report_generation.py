@@ -271,7 +271,32 @@ class TestAcceptanceScenarioA:
         )
         workbook = openpyxl.load_workbook(outcome.output_path)
         sheet = workbook["5.AD-E-1.Rollwise(All)"]
-        assert "RANK.EQ" in str(sheet.cell(row=2, column=5).value)
+        # Stored as _xlfn.RANK.EQ - the bare name evaluates to #NAME? in Excel.
+        assert "_xlfn.RANK.EQ(" in str(sheet.cell(row=2, column=5).value)
+
+    def test_statistics_sheets_cover_every_scored_candidate(
+        self, database, template, ready_set, tmp_path
+    ):
+        from omr_scanner.reporting import statistics_sheets as stats
+
+        roster_id, batch_id = ready_set
+        outcome = report_store.generate_xlsx(
+            database, roster_id, batch_id, template, "A",
+            project_name="Test Exam", output_dir=tmp_path / "exports",
+        )
+        workbook = openpyxl.load_workbook(outcome.output_path)
+        try:
+            assert stats.QUESTION_STATISTICS_SHEET_NAME in workbook.sheetnames
+            assert stats.MARK_DISTRIBUTION_SHEET_NAME in workbook.sheetnames
+            sheet = workbook[stats.QUESTION_STATISTICS_SHEET_NAME]
+            # One Q column per question, plus Roll No., Name and Final mark.
+            header = [cell.value for cell in sheet[9] if cell.value is not None]
+            assert header[:3] == ["Roll No.", "Name", "Q1"]
+            assert header[-1] == "Final mark"
+            assert len(header) == plan_for(template).question_count + 3
+            assert sheet["C4"].value.startswith("=COUNT(")
+        finally:
+            workbook.close()
 
     def test_meritwise_contains_only_scored_candidates(
         self, database, template, ready_set, tmp_path
@@ -423,7 +448,12 @@ class TestAcceptanceScenarioD:
         assert first.output_path != second.output_path
         assert first.output_path.exists()
         assert second.output_path.exists()
-        assert second.output_path.name.endswith("_1.xlsx")
+        # Date-and-time stamped: <project>_Set<code>_Result_YYYYMMDD-HHMMSS[_n].xlsx
+        import re
+
+        stamp = re.compile(r"^P_SetA_Result_\d{8}-\d{6}(_\d+)?\.xlsx$")
+        assert stamp.match(first.output_path.name), first.output_path.name
+        assert stamp.match(second.output_path.name), second.output_path.name
 
 
 # ----------------------------------------------------------------------
@@ -686,8 +716,10 @@ class TestPdfExport:
         )
         assert outcome.status == "failed"
         assert outcome.output_path is None
-        # The XLSX itself was still generated successfully underneath.
-        assert list((tmp_path / "exports").glob("*.xlsx"))
+        assert "LibreOffice" in outcome.warnings[0]
+        # The engine is checked first: nothing is written without one, so
+        # repeated clicks do not pile up stray workbooks.
+        assert not list((tmp_path / "exports").glob("*.xlsx"))
 
 
 # ----------------------------------------------------------------------

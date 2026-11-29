@@ -90,6 +90,7 @@ if TYPE_CHECKING:
     from omr_scanner.database.engine import ProjectDatabase
     from omr_scanner.domain.reconciliation import ReconciliationEntry
     from omr_scanner.domain.template import OmrTemplate
+    from omr_scanner.reporting import statistics_sheets
     from omr_scanner.reporting.pdf import PdfExporter
     from omr_scanner.services.scoring_store import StoredResult
 
@@ -665,6 +666,107 @@ def unique_output_path(directory: Path, stem: str, suffix: str) -> Path:
         counter += 1
 
 
+OUTPUT_TIMESTAMP_FORMAT = "%Y%m%d-%H%M%S"
+"""Local date and time appended to every generated file name, e.g.
+``Exam_Set2_Result_20261129-153647.xlsx``."""
+
+
+def timestamped_stem(stem: str, moment: datetime) -> str:
+    """``stem`` followed by ``moment`` in **local** time, filename-safe.
+
+    The timestamp makes each export identifiable at a glance and sorts
+    chronologically in a file browser; :func:`unique_output_path` still
+    guarantees no overwrite if two exports land in the same second.
+    """
+    return f"{stem}_{moment.astimezone().strftime(OUTPUT_TIMESTAMP_FORMAT)}"
+
+
+def existing_outputs(
+    database: ProjectDatabase,
+    set_codes: Sequence[str],
+    report_types: Sequence[str],
+    output_dir: Path,
+) -> dict[str, tuple[Path, ...]]:
+    """Files earlier successful generations wrote for these sets, still on disk.
+
+    Only files inside ``output_dir`` are returned - a path recorded
+    elsewhere (a preview in the temporary folder, a project moved from
+    another machine) is never offered for replacement.
+
+    Returns:
+        ``{set_code: (path, ...)}`` for every requested set that has at
+        least one such file, oldest first.
+    """
+    from pathlib import Path as _Path
+
+    wanted = {canonical_code(code): code for code in set_codes}
+    root = _Path(output_dir).resolve()
+    with database.session() as session:
+        rows = session.execute(
+            select(GeneratedReport.set_code, GeneratedReport.output_path)
+            .where(GeneratedReport.status == "success")
+            .where(GeneratedReport.report_type.in_(list(report_types)))
+            .where(GeneratedReport.output_path != "")
+            .order_by(GeneratedReport.generated_at, GeneratedReport.report_id)
+        ).all()
+    found: dict[str, list[Path]] = {}
+    seen: set[Path] = set()
+    for code, recorded in rows:
+        key = canonical_code(str(code))
+        if key not in wanted:
+            continue
+        path = _Path(str(recorded))
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        if resolved in seen or not resolved.is_file() or not resolved.is_relative_to(root):
+            continue
+        seen.add(resolved)
+        found.setdefault(wanted[key], []).append(resolved)
+    return {code: tuple(paths) for code, paths in found.items()}
+
+
+def locked_outputs(paths: Sequence[Path]) -> tuple[Path, ...]:
+    """Those of ``paths`` another program holds open for writing.
+
+    Excel opens a workbook denying write access to everyone else, so
+    opening it for update fails while it is open there - the case that
+    would otherwise make *Replace* half-succeed.
+    """
+    locked = []
+    for path in paths:
+        try:
+            with path.open("r+b"):
+                pass
+        except PermissionError:
+            locked.append(path)
+        except OSError:
+            continue
+    return tuple(locked)
+
+
+def remove_outputs(paths: Sequence[Path]) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """Delete replaced export files. Returns ``(removed, not_removed)``.
+
+    The audit rows that recorded them are kept: the history of what was
+    generated stays complete even after the file itself is replaced.
+    """
+    removed, failed = [], []
+    for path in paths:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            removed.append(path)
+        except OSError as exc:
+            _LOGGER.warning("Could not remove replaced report %s: %s", path.name, exc)
+            failed.append(path)
+        else:
+            _LOGGER.info("Replaced report removed: %s", path.name)
+            removed.append(path)
+    return tuple(removed), tuple(failed)
+
+
 def default_output_stem(project_name: str, set_code: str, report_label: str) -> str:
     """``<Project>_<Set>_<Label>``, every component sanitised for a filename."""
     parts = (
@@ -806,6 +908,68 @@ def _decisions_for(
             roll=row.roll, is_absent=False, final_score=score
         )
     return decisions
+
+
+def _statistics_data(
+    database: ProjectDatabase,
+    roster: TemplateRoster,
+    decisions: Mapping[str, rx.CandidateReportRow],
+    inputs: SetGenerationInputs,
+    set_code: str,
+    maximum: Fraction | None,
+) -> statistics_sheets.StatisticsData:
+    """Per-question marks of every scored candidate, in the template's order.
+
+    Each candidate's breakdown is regenerated with the key and policy
+    revisions *their own result* was computed with - the same pure function
+    that produced the mark, as the Results detail panel and dashboard do.
+    A candidate whose breakdown cannot be regenerated still contributes the
+    final mark, with blank question cells.
+    """
+    from omr_scanner.domain.scoring import score_answers
+    from omr_scanner.reporting import statistics_sheets
+    from omr_scanner.services.result_analytics import load_keys_and_policies
+
+    scored = []
+    for row in roster.rows:
+        decision = decisions.get(row.roll)
+        result = inputs.results_by_candidate.get(row.roll)
+        if decision is None or decision.is_absent or decision.final_score is None:
+            continue
+        scored.append((row, decision.final_score, result))
+    keys, policies = load_keys_and_policies(
+        database, [result for _row, _mark, result in scored if result is not None]
+    )
+    numbers: set[int] = set()
+    candidates = []
+    for row, final_score, result in scored:
+        marks: dict[int, Fraction] = {}
+        if result is not None and result.answer_key_id is not None:
+            key = keys.get(result.answer_key_id)
+            policy = policies.get(result.policy_id) if result.policy_id is not None else None
+            if key is not None and policy is not None:
+                try:
+                    breakdown = score_answers(
+                        result.answer_string, key, policy,
+                        first_question=result.first_question,
+                    )
+                except ValueError:
+                    breakdown = None
+                if breakdown is not None:
+                    marks = {item.number: item.mark for item in breakdown.questions}
+        numbers.update(marks)
+        candidates.append(
+            statistics_sheets.CandidateQuestionMarks(
+                roll=row.roll, name=row.name, question_marks=marks,
+                final_score=final_score,
+            )
+        )
+    return statistics_sheets.StatisticsData(
+        set_code=set_code,
+        question_numbers=tuple(sorted(numbers)),
+        candidates=tuple(candidates),
+        maximum_score=maximum,
+    )
 
 
 def _maximum_score(inputs: SetGenerationInputs) -> Fraction | None:
@@ -1163,6 +1327,8 @@ def generate_xlsx(
     should_cancel: Callable[[], bool] | None = None,
     set_id: str | None = None,
     acknowledge_incomplete: bool = False,
+    output_label: str | None = None,
+    moment: datetime | None = None,
 ) -> GenerationOutcome:
     """Generate one set's XLSX report from canonical stored data.
 
@@ -1199,6 +1365,10 @@ def generate_xlsx(
             their rescan. The acknowledgement is recorded in the audit ledger
             against ``computed_by`` (which is then required) and written into
             the workbook's Processing Log, so the file says it is incomplete.
+        output_label: The file-name label in place of ``Result`` /
+            ``Result_Provisional`` - ``Preview`` for a preview.
+        moment: The generation time (also the file-name timestamp); now when
+            omitted. A PDF run passes its own so its files share one stamp.
 
     Returns:
         The outcome, always backed by a :class:`GeneratedReport` audit row -
@@ -1207,7 +1377,7 @@ def generate_xlsx(
         failure must be diagnosable without corrupting anything else's).
     """
     batch_id = session_population.population_key(database, batch_id)
-    moment = _now()
+    moment = moment or _now()
     if should_cancel is not None and should_cancel():
         return GenerationOutcome(
             report_id=0, set_code=set_code, report_type="xlsx", status="cancelled"
@@ -1286,9 +1456,10 @@ def generate_xlsx(
             if not header_matches_maximum(current_header, maximum):
                 header_override = total_header_for(maximum)
 
-        stem = default_output_stem(
-            project_name, set_code, "Result_Provisional" if scope.provisional else "Result"
+        label = output_label or (
+            "Result_Provisional" if scope.provisional else "Result"
         )
+        stem = timestamped_stem(default_output_stem(project_name, set_code, label), moment)
         output_path = unique_output_path(output_dir, stem, ".xlsx")
 
         rx.copy_into(association_path(association), output_path)
@@ -1347,6 +1518,13 @@ def generate_xlsx(
                 output_path, set_code=set_code, key=inputs.verified_key.key,
                 key_id=inputs.verified_key.key_id,
             )
+
+        from omr_scanner.reporting import statistics_sheets
+
+        statistics_sheets.add_statistics_sheets(
+            output_path,
+            _statistics_data(database, roster, decisions, inputs, set_code, maximum),
+        )
 
         log_entries = _processing_log_entries(
             set_code=set_code, association=association, summary=summary,
@@ -1409,6 +1587,7 @@ def generate_for_set(
     final: bool = True,
     should_cancel: Callable[[], bool] | None = None,
     acknowledge_incomplete: bool = False,
+    output_label: str | None = None,
 ) -> GenerationOutcome:
     """Generate one **defined set's** result workbook.
 
@@ -1423,6 +1602,7 @@ def generate_for_set(
         final: Final export (blocked by readiness issues) or preview.
         should_cancel: Polled before the work begins.
         acknowledge_incomplete: See :func:`generate_xlsx`.
+        output_label: See :func:`generate_xlsx`.
 
     Returns:
         The outcome. A set that cannot be generated returns a ``"blocked"``
@@ -1464,6 +1644,7 @@ def generate_for_set(
         should_cancel=should_cancel,
         set_id=set_id,
         acknowledge_incomplete=acknowledge_incomplete,
+        output_label=output_label,
     )
 
 
@@ -1679,6 +1860,34 @@ def generate_pdf(
 ) -> GenerationOutcome:
     """Generate a fresh XLSX, then export one of its sheets to PDF.
 
+    The single-sheet form of :func:`generate_pdfs`; see there.
+    """
+    return generate_pdfs(
+        database, roster_id, batch_id, template, set_code,
+        project_name=project_name, output_dir=output_dir,
+        sheets=((report_label, sheet_name),), pdf_exporter=pdf_exporter,
+        computed_by=computed_by, final=final,
+        acknowledge_incomplete=acknowledge_incomplete,
+    )[0]
+
+
+def generate_pdfs(
+    database: ProjectDatabase,
+    roster_id: int,
+    batch_id: str,
+    template: OmrTemplate,
+    set_code: str,
+    *,
+    project_name: str,
+    output_dir: Path,
+    sheets: Sequence[tuple[str, str]],
+    pdf_exporter: PdfExporter,
+    computed_by: str = "",
+    final: bool = True,
+    acknowledge_incomplete: bool = False,
+) -> tuple[GenerationOutcome, ...]:
+    """Generate one fresh XLSX, then export each requested sheet to its own PDF.
+
     Args:
         database: The open project database.
         roster_id: The active candidate roster.
@@ -1686,13 +1895,10 @@ def generate_pdf(
         template: The template the batch was read with.
         set_code: The set to generate a report for.
         project_name: The open project's display name.
-        output_dir: Where both the intermediate workbook and the PDF are
-            written.
-        sheet_name: Which sheet of the *freshly generated* workbook to
-            export - the Rollwise sheet's own name, or
-            :data:`~omr_scanner.reporting.excel.MERITWISE_SHEET_NAME`.
-        report_label: Human-readable label for the output filename
-            ("Rollwise", "Meritwise").
+        output_dir: Where both the workbook and the PDFs are written.
+        sheets: ``(report_label, sheet_name)`` pairs - the label names the
+            PDF ("Rollwise", "Meritwise"); the sheet is the one of the
+            *freshly generated* workbook to export.
         pdf_exporter: Injected so this is testable without a real PDF engine
             (§44) - see :func:`omr_scanner.reporting.pdf.detect_exporter`.
         computed_by: Who ran the generation, if known.
@@ -1700,71 +1906,92 @@ def generate_pdf(
             :func:`generate_xlsx`.
         acknowledge_incomplete: Likewise forwarded.
 
+    Returns:
+        One outcome per requested sheet, in order.
+
+    The engine is checked **before** anything is written: without one, each
+    PDF is recorded as failed with the reason and no workbook is produced, so
+    a machine without LibreOffice does not accumulate stray ``.xlsx`` files
+    every time *Generate PDF* is pressed.
+
     PDF export always regenerates the XLSX first (§23: never patch an old
-    file), then converts a temporary single-sheet copy of *that* fresh
-    workbook - so the PDF and a simultaneously generated XLSX are guaranteed
-    to agree, and a multi-sheet workbook never leaks Meritwise data into a
-    Rollwise PDF or vice versa.
+    file) - once for all requested sheets, so the PDFs of one run come from
+    the same workbook - then converts a temporary single-sheet copy of it, so
+    a multi-sheet workbook never leaks Meritwise data into a Rollwise PDF or
+    vice versa.
     """
     batch_id = session_population.population_key(database, batch_id)
     import tempfile
     from pathlib import Path as _Path
 
+    moment = _now()
+    if not pdf_exporter.is_available():
+        return tuple(
+            _record_failure(
+                database, set_code, f"pdf_{label.lower()}",
+                _pdf_unavailable_error(pdf_exporter), moment,
+            )
+            for label, _sheet in sheets
+        )
+
     xlsx_outcome = generate_xlsx(
         database, roster_id, batch_id, template, set_code,
         project_name=project_name, output_dir=output_dir, computed_by=computed_by,
-        final=final, acknowledge_incomplete=acknowledge_incomplete,
+        final=final, acknowledge_incomplete=acknowledge_incomplete, moment=moment,
     )
     if not xlsx_outcome.ok:
-        return GenerationOutcome(
-            report_id=xlsx_outcome.report_id, set_code=set_code,
-            report_type=f"pdf_{report_label.lower()}", status=xlsx_outcome.status,
-            warnings=xlsx_outcome.warnings, readiness=xlsx_outcome.readiness,
+        return tuple(
+            GenerationOutcome(
+                report_id=xlsx_outcome.report_id, set_code=set_code,
+                report_type=f"pdf_{label.lower()}", status=xlsx_outcome.status,
+                warnings=xlsx_outcome.warnings, readiness=xlsx_outcome.readiness,
+            )
+            for label, _sheet in sheets
         )
 
     assert xlsx_outcome.output_path is not None
-    moment = _now()
-    if not pdf_exporter.is_available():
-        return _record_failure(
-            database, set_code, f"pdf_{report_label.lower()}",
-            _pdf_unavailable_error(pdf_exporter), moment,
-        )
-
-    try:
-        with tempfile.TemporaryDirectory(prefix="omrflow_pdf_src_") as scratch:
-            single_sheet = _Path(scratch) / "sheet.xlsx"
-            _extract_single_sheet(xlsx_outcome.output_path, sheet_name, single_sheet)
-            label = (
-                f"{report_label}_Provisional"
-                if session_scope(database, batch_id).provisional
-                else report_label
-            )
-            stem = default_output_stem(project_name, set_code, label)
-            output_pdf = unique_output_path(output_dir, stem, ".pdf")
-            pdf_exporter.export(single_sheet, output_pdf)
-        output_hash = _hash_file(output_pdf)
-    except Exception as exc:
-        return _record_failure(database, set_code, f"pdf_{report_label.lower()}", exc, moment)
-
+    scope = session_scope(database, batch_id)
     association = get_template_association(database, set_code)
-    with database.session() as session:
-        row = GeneratedReport(
-            set_code=set_code, report_type=f"pdf_{report_label.lower()}",
-            template_path=association.template_path if association else "",
-            template_sha256=association.template_sha256 if association else "",
-            output_path=str(output_pdf), output_sha256=output_hash,
-            status="success", generated_at=moment, generated_by=computed_by.strip(),
-            application_version=__version__,
-        )
-        _stamp_scope(database, row, session_scope(database, batch_id), final=final)
-        session.add(row)
-        session.flush()
-        report_id = row.report_id
+    outcomes = []
+    for report_label, sheet_name in sheets:
+        report_type = f"pdf_{report_label.lower()}"
+        try:
+            with tempfile.TemporaryDirectory(prefix="omrflow_pdf_src_") as scratch:
+                single_sheet = _Path(scratch) / "sheet.xlsx"
+                _extract_single_sheet(xlsx_outcome.output_path, sheet_name, single_sheet)
+                label = f"{report_label}_Provisional" if scope.provisional else report_label
+                stem = timestamped_stem(
+                    default_output_stem(project_name, set_code, label), moment
+                )
+                output_pdf = unique_output_path(output_dir, stem, ".pdf")
+                pdf_exporter.export(single_sheet, output_pdf)
+            output_hash = _hash_file(output_pdf)
+        except Exception as exc:
+            outcomes.append(_record_failure(database, set_code, report_type, exc, moment))
+            continue
 
-    return GenerationOutcome(
-        report_id=report_id, set_code=set_code, report_type=f"pdf_{report_label.lower()}",
-        status="success", output_path=output_pdf, readiness=xlsx_outcome.readiness,
-    )
+        with database.session() as session:
+            row = GeneratedReport(
+                set_code=set_code, report_type=report_type,
+                template_path=association.template_path if association else "",
+                template_sha256=association.template_sha256 if association else "",
+                output_path=str(output_pdf), output_sha256=output_hash,
+                status="success", generated_at=moment, generated_by=computed_by.strip(),
+                application_version=__version__,
+            )
+            _stamp_scope(database, row, scope, final=final)
+            session.add(row)
+            session.flush()
+            report_id = row.report_id
+
+        outcomes.append(
+            GenerationOutcome(
+                report_id=report_id, set_code=set_code, report_type=report_type,
+                status="success", output_path=output_pdf,
+                readiness=xlsx_outcome.readiness,
+            )
+        )
+    return tuple(outcomes)
 
 
 def _pdf_unavailable_error(exporter: PdfExporter) -> OMRScannerError:
@@ -1773,8 +2000,10 @@ def _pdf_unavailable_error(exporter: PdfExporter) -> OMRScannerError:
     return PdfExportError(
         f"PDF exporter {exporter.name!r} is not available",
         user_message=(
-            "PDF export requires LibreOffice to be installed. The .xlsx "
-            "report was generated successfully; only the PDF step was skipped."
+            "PDF export requires LibreOffice, which was not found on this "
+            "computer. Install it (for example: winget install --id "
+            "TheDocumentFoundation.LibreOffice) and restart OMRFlow. Nothing "
+            "was generated."
         ),
     )
 

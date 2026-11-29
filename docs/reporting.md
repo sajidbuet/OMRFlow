@@ -84,7 +84,14 @@ generic sheet.
 **Validate** runs every readiness check (§8) and shows every issue at once -
 never one dialog at a time. **Preview** generates a draft workbook where every
 issue is a warning rather than a block, so an operator can see what a
-candidate row will look like while still fixing what needs fixing.
+candidate row will look like while still fixing what needs fixing. The draft
+(`…_Preview_<date-time>.xlsx`) is written to a temporary folder
+(`%TEMP%\OMRFlow-previews`), **not** the project's `exports`, and opened in the
+default spreadsheet application.
+
+After every run the status line names each file written, as a link, with the
+folder it is in, and lists any warnings (for example a report title that did
+not fit) and the reason for any failure.
 
 ## 5. Rollwise
 
@@ -97,7 +104,10 @@ Generation:
    any other formatting the template already has are untouched.
 3. Writes a `RANK.EQ` formula into the Merit cell for every present, scored
    candidate - not a hard-coded number - so the workbook itself proves the
-   rank rather than merely stating it.
+   rank rather than merely stating it. It is stored as `_xlfn.RANK.EQ`, the
+   file-format spelling of a function newer than Excel 2007; written bare,
+   Excel shows `#NAME?` (verified with Excel - builds before this change were
+   affected).
 
 ### Absent candidates
 
@@ -119,9 +129,24 @@ the same rank independently of the Excel formula
 the same worked examples the phase brief gives - the formula is the report's
 own representation, not the only place the number exists.
 
-## 7. Meritwise, Summary, Answer Key, Processing Log
+## 7. Meritwise, Summary, Answer Key, Statistics, Processing Log
 
 Every generated workbook also carries:
+
+* **`Question Statistics`** - one row per present, scored candidate (in the
+  template's order) with the mark each question contributed (negative for a
+  penalty) and the final mark; above them, **Mean, Median and Mode** of every
+  question and of the final mark, as `AVERAGE`, `MEDIAN` and
+  `IFERROR(_xlfn.MODE.SNGL(…),"No mode")` formulas over those rows. Absent and
+  unscored candidates are not included. Each candidate's per-question marks
+  are regenerated with the key and policy revisions their own result used.
+* **`Mark Distribution`** - N, mean, median, mode, sample standard deviation
+  (`_xlfn.STDEV.S`), lowest and highest of the final marks; a frequency table
+  of about ten equal, round-width ranges whose counts are `COUNTIFS`
+  formulas; and a native Excel column chart (histogram) of that table.
+
+Only functions Excel 2010 and later evaluate natively are used - no
+dynamic-array functions.
 
 * **`meritwise`** - **a copy of the completed Rollwise sheet**, not a freshly
   built table: the institution heading, the post name, the logo, the column
@@ -227,15 +252,33 @@ libraries never evaluate a formula themselves. **Microsoft Excel is not
 required.** If LibreOffice cannot be found, XLSX generation still works and
 PDF export reports plainly that it is unavailable, naming what to install.
 
-PDF export always regenerates the XLSX first, then exports exactly one sheet
-(Rollwise or Meritwise) from that fresh copy - never a stale file, and never a
-PDF mixing both reports' rows.
+**Generate PDF** checks for LibreOffice before doing anything: without it,
+OMRFlow shows an error with the install command
+(`winget install --id TheDocumentFoundation.LibreOffice -e`) and writes
+nothing.
+
+PDF export regenerates the XLSX first - once per run - then exports the
+Rollwise and the Meritwise sheet each to its own PDF from that fresh copy -
+never a stale file, and never a PDF mixing both reports' rows. The workbook
+is kept as the set's XLSX export.
 
 ## 12. Never overwrite silently
 
-A generated file's name follows `<Project>_<Set>_<Report>.xlsx` (or `.pdf`).
-If that name already exists, OMRFlow writes `..._1`, `..._2`, and so on -
-**the existing file is never replaced without an explicit choice to do so.**
+A generated file's name follows `<Project>_<Set>_<Report>_<YYYYMMDD-HHMMSS>.xlsx`
+(or `.pdf`), stamped with the local date and time. Should two land in the
+same second, OMRFlow appends `_1`, `_2`, and so on.
+
+When the set already has export files from an earlier run, **Generate XLSX**,
+**Generate PDF** and **Generate All Sets** ask first:
+
+* **Replace** - the earlier files are deleted once the new ones have been
+  generated. If any of them is open in another program (Excel), nothing is
+  generated and the dialog names the file to close. A set whose run fails
+  keeps its earlier files. The audit records of the replaced files are kept.
+* **Keep both** - the earlier files stay beside the new ones.
+* **Cancel** - nothing is generated.
+
+**An existing file is never replaced without that explicit choice.**
 
 ## 13. Per-set isolation
 

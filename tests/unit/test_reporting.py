@@ -137,7 +137,7 @@ class TestRankFormula:
         )
         assert formula == (
             '=IF(OR(UPPER(TRIM(D2))="ABSENT",UPPER(TRIM(D2))="ABS"),"---",'
-            'IF(ISNUMBER(D2),RANK.EQ(D2,$D$2:$D$230,0),""))'
+            'IF(ISNUMBER(D2),_xlfn.RANK.EQ(D2,$D$2:$D$230,0),""))'
         )
 
     def test_the_column_is_never_hard_coded_to_d(self):
