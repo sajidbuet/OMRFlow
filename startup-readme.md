@@ -11,6 +11,34 @@ Quick notes for getting OMRFlow running on a new computer. For full detail see
 - Git.
 - A desktop session (the GUI needs a display).
 
+## 0. Install Python and Git (if missing)
+
+On Windows 10/11, `winget` (App Installer) can install both from PowerShell:
+
+```powershell
+winget install --id Python.Python.3.12 -e --source winget
+winget install --id Git.Git -e --source winget
+```
+
+Then **close and reopen PowerShell** so the updated `PATH` is picked up, and
+verify:
+
+```powershell
+python --version      # expect Python 3.12.x
+git --version
+```
+
+- If `python` opens the Microsoft Store or is not found, use the Python
+  launcher instead (`py -3.12 --version`, and `py -3.12 -m venv .venv` in
+  step 2), or disable the `python.exe` / `python3.exe` App execution aliases
+  under *Settings → Apps → Advanced app settings → App execution aliases*.
+- Without `winget`, download the installer from
+  <https://www.python.org/downloads/windows/> and tick
+  *Add python.exe to PATH* during setup.
+
+The Python dependencies (PySide6, OpenCV, NumPy, pandas, openpyxl, …) are
+installed by `pip` in step 2; nothing else needs installing by hand.
+
 ## 1. Get the code
 
 ```powershell
