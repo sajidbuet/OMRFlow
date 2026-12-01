@@ -240,7 +240,7 @@ code, kbd { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; fon
       <figure class="sheet" id="sheet" aria-describedby="sheet-desc">
         <div class="sheet-top"><b>Answer sheet</b><span>Set A</span></div>
         <svg viewBox="0 0 320 236" role="img" aria-labelledby="sheet-title">
-          <title id="sheet-title">An answer sheet being read: nine questions read with one answer each, question 6 has two marks and is sent for review</title>
+          <title id="sheet-title">An answer sheet being read: nine questions read with one answer each, question 6 has two marks and is either sent to a reviewer or automatically marked as wrong</title>
           <defs>
             <linearGradient id="scanGrad" x1="0" x2="0" y1="0" y2="1">
               <stop offset="0" stop-color="#ac1f24" stop-opacity="0"/>
@@ -421,7 +421,7 @@ code, kbd { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; fon
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const summary = () => {
     const read = answers.map((a, i) => Array.isArray(a) ? null : `${i + 1}${letters[a]}`).filter(Boolean).join('  ');
-    readout.innerHTML = `<span>Read 9 of 10: ${read}</span><span class="review">Question 6 has two marks (A and C). Sent to a reviewer, not guessed.</span>`;
+    readout.innerHTML = `<span>Read 9 of 10: ${read}</span><span class="review">Either send to a reviewer or automatically mark as wrong.</span>`;
   };
   let timers = [];
   const run = () => {
