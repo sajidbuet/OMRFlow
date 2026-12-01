@@ -1,5 +1,10 @@
 # `0.1.1-alpha.0` roadmap — scan sessions, multi-source intake and set identity
 
+> **Released 2026-12-01** as a GitHub pre-release (tag `v0.1.1-alpha.0` at
+> `b07d389`, unsigned) under an owner decision waiving gates 3 (SMB) and 9
+> ([RELEASE_DECISION.md](RELEASE_DECISION.md)). The status text below is
+> historical.
+>
 > **The single authoritative plan for `0.1.1-alpha.0`.** Status: **in
 > implementation.** Reconciled 2026-09-30. Revised phases 1-5 (set identity;
 > scan sessions and finite batches; crash-safe persistence; session-level
@@ -132,7 +137,7 @@ written.
 ```text
 0.1.0-alpha.2     finite-batch Alpha baseline                     ← released 2026-09-24
       ↓
-0.1.1-alpha.0     scan sessions, multi-source intake, set identity ← this plan
+0.1.1-alpha.0     scan sessions, multi-source intake, set identity ← released 2026-12-01
       ↓
 0.1.1-alpha.1 …   hardening and fixes
 ```

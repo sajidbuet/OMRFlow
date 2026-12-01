@@ -42,6 +42,16 @@ Update this file at the end of every phase.
 
 ### `0.1.1-alpha.0` release decision and antivirus hardening (2026-12-01)
 
+- **Released:** published 2026-12-01 as a GitHub pre-release by the release
+  workflow (run 46670470504). The tag is at `b07d389`. Full suite passed on
+  Windows (7,277 passed, 50 skipped) and Ubuntu. Installer
+  `OMRFlow-0.1.1-alpha.0-Setup-x64.exe`, SHA-256
+  `9f0f764c6099f49f0cdf364c38d0fe5ef4a960510e6e15f5e672b2e4d7191d88`,
+  **unsigned**; the downloaded file matches `SHA256SUMS.txt`. The tag was
+  first pushed at `4b47136`; that run failed on a crash-test race (case 2)
+  before building, and the tag was moved to the test fix. A second race (the
+  session-recovery GUI test, unsorted `os.scandir`) was fixed after the tag
+  (`445f264`).
 - **Decision:** the owner waived gate 3 (real SMB) and gate 9's person-only
   checklist items and decided to release `0.1.1-alpha.0` from `main`
   (`development/releases/0.1.1-alpha.0/RELEASE_DECISION.md`). The gate

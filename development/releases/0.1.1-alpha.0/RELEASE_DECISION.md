@@ -50,7 +50,15 @@ The installed-build evidence (gates 4a, 5, 6) was collected on the candidate
 - the Reports fixes and statistics sheets (`3b19b2f`, 2026-11-29);
 - the release-pipeline antivirus hardening of 2026-12-01 (PyInstaller
   bootloader compiled from source, Jsign Authenticode signing support,
-  complete installer metadata) — packaging only, no product code.
+  complete installer metadata) — packaging only, no product code;
+- the golden-fixture update for `_xlfn.RANK.EQ` and the `PySide6<6.12` pin
+  (`1a1d191`), the landing page and its Worker (`site/`), and the crash
+  test case 2 fix (`b07d389`, test only).
+
+The tag `v0.1.1-alpha.0` points at `b07d389`. It was first pushed at
+`4b47136`; that run failed on a test race in crash case 2 before anything was
+built or published, so the tag was moved to the fix (owner's decision,
+2026-12-01).
 
 These were **not** re-run through the installed-build campaign. The release
 workflow re-runs `ruff`, `mypy`, the full suite on Windows and Ubuntu, the

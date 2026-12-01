@@ -135,23 +135,27 @@ projects are kept; existing batches each become a one-batch scan session.
 
 ## Validation Status
 
-For the candidate built from commit `73e364b` (installer SHA-256 below).
+The automated suite row is for the released commit (`b07d389`, built and
+published by the Release workflow). The installed-build rows are for the
+evidence candidate built from commit `73e364b`; the differences between the
+two are listed in the
+[decision record](https://github.com/sajidbuet/OMRFlow/blob/main/development/releases/0.1.1-alpha.0/RELEASE_DECISION.md).
 Details: `development/releases/0.1.1-alpha.0/PHASE_J_HANDOFF.md` and
 `docs/release/validation/`.
 
 | Check | Status |
 |---|---|
-| Full automated suite | <!-- fill from the final canonical gate --> |
+| Full automated suite | Passed on the released commit: Windows 7,277 passed, 50 skipped; Ubuntu passed (Release workflow) |
 | Synthetic intake qualification (10,189 files, 3 simulated scanners, real kills; source build) | **QUALIFIED** (revised phase 9, `542b2af`) |
 | Crash safety, process termination (cases 1–15, 1/25/50/75/99 %) | Passed (source build, phase 9); S1/S2/S3/R1 also on the **installed** build (phase 10) |
-| Installed-build continuous intake (2 local sources, ~250 files, real kills) | <!-- fill --> |
+| Installed-build continuous intake (2 local sources, ~250 files, real kills) | Passed on the candidate: 249 files, 5 kills + 1 clean close (not the release qualification) |
 | Packaged application smoke test | Passed (16/16) |
-| Installer install / launch / uninstall / reinstall | Passed (round trip 15/15; release-validation stages 78 checks, 0 failed) |
+| Installer install / launch / uninstall / reinstall | Passed on the candidate (round trip 15/15; release-validation stages 78 checks, 0 failed); not repeated on the published installer |
 | Clean-machine installation | **Not performed** for this build (Windows Sandbox unavailable on the build machine) |
 | — substitute: bundle import audit | Passed (0 unresolved imports; every imported dependency frozen) |
 | — substitute: sanitised-environment launch | Passed (14/14) |
 | Upgrade from the previous release | Passed on the installed candidate: in place over installed `v0.1.0-alpha.2`; a `v0.1.0-alpha.2` project migrated 9 → 17 with every value kept |
-| Genuine SMB network-share qualification | **Not performed** <!-- required for this Alpha --> |
+| Genuine SMB network-share qualification | **Not performed** (waived by the owner; SMB not supported in this release) |
 | Real attendance workbook | Not performed |
 | Real scanned cohort / scanning room | **Not performed** |
 | Quality-decision defaults | **Unvalidated** |
@@ -178,18 +182,17 @@ certutil -hashfile OMRFlow-0.1.1-alpha.0-Setup-x64.exe SHA256
 ```
 
 Compare the result with the matching line in `SHA256SUMS.txt`. If they
-differ, **do not install it** — download it again.
+differ, **do not install it** — download it again. For this release:
+
+```text
+9f0f764c6099f49f0cdf364c38d0fe5ef4a960510e6e15f5e672b2e4d7191d88  OMRFlow-0.1.1-alpha.0-Setup-x64.exe
+```
 
 On a system with `sha256sum`:
 
 ```bash
 sha256sum --check SHA256SUMS.txt
 ```
-
-<!-- The published installer is built by the Release workflow from the tag,
-so its hash will differ from the local candidate's
-(f69a02e1dd5eb81d0cdc09d3ac3b86b0b873b70e360e8874f0c75362c2724328). Quote the
-published SHA256SUMS.txt. -->
 
 ## Reporting problems
 

@@ -222,15 +222,15 @@ If OMRFlow is useful in your work, please consider citing it using the
 
 ## Development status
 
-**Current release: `0.1.1-alpha.0`** (development baseline; `main` carries
-further unreleased work — see below).
+**Current release: `0.1.1-alpha.0`** — published 2026-12-01 as a GitHub
+[pre-release](https://github.com/sajidbuet/OMRFlow/releases/tag/v0.1.1-alpha.0)
+(tag at `b07d389`, unsigned, with owner waivers: SMB not supported).
 
-**Next development target: `v0.1.1-alpha.0`** — scan sessions made of finite
-batches (one scanner or many, finite imports or continuous watched folders,
-later rescans), session-level attendance, results and reports, robust rescan
-provenance, and set-code identity improvements. **In development, not
-released:** [plan](development/releases/0.1.1-alpha.0/ROADMAP.md), built in
-ten revised phases.
+`v0.1.1-alpha.0` delivers scan sessions made of finite batches (one scanner
+or many, finite imports or continuous watched folders, later rescans),
+session-level attendance, results and reports, robust rescan provenance, and
+set-code identity improvements: [plan](development/releases/0.1.1-alpha.0/ROADMAP.md),
+built in ten revised phases.
 
 - **Completed (implemented, tests passing, merged):** phase 1, set identity;
   phase 2, scan sessions and finite batches; phase 3, crash-safe Scan/Resolve
@@ -349,7 +349,7 @@ ten revised phases.
 | Real-scanner qualification | ⚪ not performed (not required for `0.1.1-alpha.0`) |
 | Power-loss qualification | ⚪ not performed |
 | Production qualification | ❌ not qualified |
-| Released | 🟠 owner release decision 2026-12-01 (gates 3 and 9 waived; verdict *ready with owner waivers*); tag `v0.1.1-alpha.0` from `main`, published as a GitHub pre-release by the release workflow |
+| Released | ✅ **published 2026-12-01** as a GitHub pre-release by the release workflow (tag `v0.1.1-alpha.0` at `b07d389`; full suite passed on Windows and Ubuntu; installer SHA-256 `9f0f764c…7191d88`; unsigned). Owner release decision: gates 3 and 9 waived; verdict *ready with owner waivers* |
 
 **Phase 8 (operational GUI), evidence track by track:**
 
