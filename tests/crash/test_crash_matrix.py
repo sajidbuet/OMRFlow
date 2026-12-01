@@ -469,7 +469,12 @@ def test_case_04_kill_after_a_commit_before_the_next_sheet(tmp_path, sheets_dir)
     h.kill(child)
     committed = committed_now(project)
     assert committed == set(h.committed_names(events))  # nothing lost, nothing extra
-    assert len(committed) == 7
+    # The pause is right after the commit that reached 7 sheets. A loaded
+    # machine can coalesce a backlog into one commit (BatchRecorder groups up
+    # to FLUSH_EVERY_SCANS when the writer falls behind), so that commit may
+    # carry the 7th sheet together with the 8th: exactly 7 is not guaranteed.
+    last_commit = [item for item in events if item["event"] == "committed"][-1]["paths"]
+    assert len(committed) - len(last_commit) < 7 <= len(committed)
     last = h.committed_names(events)[-1]
 
     later = resume_to_end(project, tmp_path, "resume")
@@ -758,8 +763,22 @@ def chain(
     project = new_project(tmp_path)
     record = []
     committed: set[str] = set()
+    every_sheet = {f"sheet_{i:05d}.png" for i in range(total)}
     for step, percent in enumerate(percentages):
         target = max(1, math.floor(total * percent / 100))
+        if step > 0:
+            # A loaded machine coalesces a backlog into one commit (up to
+            # FLUSH_EVERY_SCANS sheets), so a kill can land well past its
+            # target. A step whose target is already reached, or with no
+            # unread sheet left, has nothing to kill; it is recorded, not run.
+            unread = every_sheet - committed - exact_duplicates(project)
+            if len(committed) >= target or not unread:
+                record.append(
+                    {"percent": percent, "kill_after_committed": target,
+                     "skipped": "an earlier kill landed past this target",
+                     "committed_in_db": len(committed)}
+                )
+                continue
         previous = committed
         committed, killed = kill_at_commits(
             project, tmp_path, f"kill{percent}", target,
