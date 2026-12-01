@@ -19,9 +19,12 @@
 ;     UninstallDelete section, which deliberately removes nothing outside
 ;     the install directory.
 ;
-;   * Unsigned. Alpha builds have no code-signing certificate, so Windows
-;     SmartScreen will warn. Documented in docs/wiki/Installation.md rather
-;     than hidden; signing is a Phase 11C hardening item.
+;   * Signed when a key is configured. Build-Installer.ps1 passes /DSign and a
+;     SignTool named "omrflowsign" (scripts/release/Invoke-CodeSigning.ps1,
+;     Jsign) when OMRFLOW_SIGN_KEYSTORE is set; Inno Setup then signs both
+;     the setup program and the uninstaller it embeds. Without a key the
+;     installer is unsigned and SmartScreen will warn - documented in
+;     docs/wiki/Installation.md rather than hidden.
 
 #ifndef AppVersion
   #error AppVersion must be passed in with /DAppVersion=...
@@ -57,6 +60,14 @@ VersionInfoTextVersion={#AppVersion}
 VersionInfoProductVersion={#AppNumericVersion}
 VersionInfoProductTextVersion={#AppVersion}
 AppPublisher={#AppPublisher}
+; Complete file metadata (company, description, copyright, product): an
+; installer with empty version fields is one more heuristic signal antivirus
+; engines weigh against an unknown, unsigned download.
+AppCopyright=Copyright (C) 2026 {#AppPublisher}
+VersionInfoCompany={#AppPublisher}
+VersionInfoDescription={#AppName} {#AppVersion} Setup
+VersionInfoProductName={#AppName}
+VersionInfoCopyright=Copyright (C) 2026 {#AppPublisher}
 AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}/issues
 AppUpdatesURL={#AppURL}/releases
@@ -79,6 +90,12 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
+#ifdef Sign
+; The command is defined on the ISCC command line (/Somrflowsign=...) by
+; Build-Installer.ps1, so no path or secret is written down here.
+SignTool=omrflowsign
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

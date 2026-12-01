@@ -58,6 +58,42 @@ If your organisation blocks unsigned installers by policy, you cannot bypass
 that, and should not try. Run OMRFlow
 [from source](Development-Setup) instead, or wait for a signed release.
 
+## Antivirus warnings
+
+Some antivirus products have flagged OMRFlow's unsigned installer (AVG was
+reported for an earlier build). Antivirus engines judge unknown, unsigned
+downloads partly by reputation and partly by heuristics, and a new
+open-source release has no reputation yet.
+
+What the release build does about it, from `0.1.1-alpha.0`:
+
+- **Its own bootloader.** OMRFlow is packaged with PyInstaller, whose prebuilt
+  launcher stub is shared by every PyInstaller program - malware included -
+  and is widely signatured. The release workflow compiles the stub from
+  source, and refuses to build if the result is still the prebuilt one.
+- **No compression packer, no self-extracting executable**: a one-folder
+  build without UPX.
+- **Complete file metadata** on the executable and the installer.
+- **Signing ready.** The workflow signs the executable, the setup program and
+  its uninstaller with [Jsign](https://github.com/ebourg/jsign) as soon as a
+  code-signing certificate is configured. None is configured yet, so current
+  installers are unsigned.
+
+None of this guarantees that no antivirus product flags the installer. If
+yours does: verify the SHA-256 checksum above, and report it to the vendor as
+a false positive (for AVG and Avast, through their false-positive submission
+form), or run OMRFlow [from source](Development-Setup).
+
+### For maintainers: enabling signing
+
+Add two repository secrets: `OMRFLOW_SIGN_PFX_BASE64` (the `.pfx` file,
+base64-encoded) and `OMRFLOW_SIGN_PFX_PASSWORD`. Only a certificate that
+chains to a public code-signing CA earns trust from Windows and antivirus
+reputation systems; a self-signed certificate does not.
+`scripts/release/Invoke-CodeSigning.ps1` also accepts other Jsign keystore
+types (for example Azure Trusted Signing) through `OMRFLOW_SIGN_STORETYPE`,
+`OMRFLOW_SIGN_KEYSTORE` and `OMRFLOW_SIGN_ALIAS`.
+
 ## Install
 
 1. Run the installer.

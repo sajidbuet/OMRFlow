@@ -75,11 +75,17 @@ try {
 
         # Unsigned is expected for a prerelease and is documented. Reported
         # so it is a known fact about the artifact rather than a surprise.
+        # Three cases, kept apart: trusted (chains to a public CA), signed but
+        # untrusted (e.g. the self-signed certificate of a dry run - never to
+        # be published), and unsigned.
         $signature = Get-AuthenticodeSignature $installer
         $signed = $signature.Status -eq 'Valid'
+        $untrusted = (-not $signed) -and $signature.Status -ne 'NotSigned'
+        $detail = if ($signed) { $signature.SignerCertificate.Subject }
+            elseif ($untrusted) { "signed but NOT trusted ($($signature.Status)) - $($signature.SignerCertificate.Subject)" }
+            else { 'unsigned - SmartScreen will warn (documented)' }
         Write-Host ("  {0} code signature                                   {1}" -f
-            $(if ($signed) { 'PASS' } else { 'NOTE' }),
-            $(if ($signed) { $signature.SignerCertificate.Subject } else { 'unsigned - SmartScreen will warn (documented)' })
+            $(if ($signed) { 'PASS' } else { 'NOTE' }), $detail
         ) -ForegroundColor $(if ($signed) { 'Green' } else { 'Yellow' })
     }
 

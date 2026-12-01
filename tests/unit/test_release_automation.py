@@ -1093,6 +1093,54 @@ class TestIReleaseWorkflow:
             for step in job.get("steps", []):
                 assert "continue-on-error" not in step, (name, step.get("name"))
 
+    def test_a_manual_dry_run_never_publishes(self, workflow: dict):
+        """``workflow_dispatch`` exercises the pipeline but cannot release.
+
+        The publish job and both tag checks are restricted to a pushed tag,
+        so a dry run from a branch ends at the workflow artifact.
+        """
+        triggers = workflow.get("on") or workflow[True]
+        assert "workflow_dispatch" in triggers
+        condition = str(workflow["jobs"]["publish"].get("if", ""))
+        assert "github.event_name == 'push'" in condition
+        assert "refs/tags/v" in condition
+        for step in workflow["jobs"]["validate"]["steps"]:
+            if step.get("name") in {
+                "The tag must match the version in the source",
+                "Refuse to overwrite an existing release",
+            }:
+                assert step.get("if") == "github.event_name == 'push'", step["name"]
+
+    def _package_runs(self, workflow: dict) -> list[str]:
+        return [str(step.get("run", "")) for step in workflow["jobs"]["package"]["steps"]]
+
+    def _index_of(self, runs: list[str], needle: str) -> int:
+        for index, run in enumerate(runs):
+            if needle in run:
+                return index
+        raise AssertionError(f"no package step runs {needle}")
+
+    def test_the_bootloader_is_compiled_before_the_bundle(self, workflow: dict):
+        """Antivirus hardening: never ship PyInstaller's shared prebuilt stub."""
+        runs = self._package_runs(workflow)
+        assert self._index_of(runs, "Install-PyInstallerFromSource.ps1") < self._index_of(
+            runs, "Build-App.ps1"
+        )
+
+    def test_signing_precedes_the_installer_and_the_checksums(self, workflow: dict):
+        """Signing precedes packing and checksumming.
+
+        The executable is signed before Inno Setup packs it, and the checksums
+        are of the signed installer - signing after checksumming would publish
+        sums that do not match the download.
+        """
+        runs = self._package_runs(workflow)
+        bundle = self._index_of(runs, "Build-App.ps1")
+        sign_exe = self._index_of(runs, "Invoke-CodeSigning.ps1")
+        installer = self._index_of(runs, "Build-Installer.ps1")
+        checksums = self._index_of(runs, "New-Checksums.ps1")
+        assert bundle < sign_exe < installer < checksums
+
     def _publish_step(self, workflow: dict) -> dict:
         """The step that creates the GitHub release."""
         for step in workflow["jobs"]["publish"]["steps"]:

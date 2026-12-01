@@ -17,9 +17,12 @@
     installer, the executable it installs and the About dialog cannot
     disagree.
 
-    The resulting installer is UNSIGNED. Windows SmartScreen will warn about
-    it. See docs/wiki/Installation.md - signing is a Phase 11C item and is
-    not silently implied anywhere.
+    Signing: when OMRFLOW_SIGN_KEYSTORE is set (see Invoke-CodeSigning.ps1),
+    Inno Setup is given a SignTool that calls Invoke-CodeSigning.ps1, so the
+    setup program and its embedded uninstaller are both Authenticode-signed
+    with Jsign, and the result is checked. Otherwise the installer is
+    UNSIGNED, SmartScreen will warn, and this script says so. See
+    docs/wiki/Installation.md.
 
 .PARAMETER Iscc
     Path to ISCC.exe. Found automatically in the usual locations.
@@ -89,12 +92,26 @@ unaffected.
     $outputDir = Join-Path $repositoryRoot 'dist\installer'
     New-Item -ItemType Directory -Force $outputDir | Out-Null
 
-    & $Iscc `
-        "/DAppVersion=$($version.Version)" `
-        "/DAppNumericVersion=$($version.NumericVersion)" `
-        "/DSourceDir=$bundle" `
-        "/DOutputDir=$outputDir" `
-        (Join-Path $repositoryRoot 'packaging\omrflow.iss')
+    $isccArguments = @(
+        "/DAppVersion=$($version.Version)",
+        "/DAppNumericVersion=$($version.NumericVersion)",
+        "/DSourceDir=$bundle",
+        "/DOutputDir=$outputDir"
+    )
+    $signing = [bool] $env:OMRFLOW_SIGN_KEYSTORE
+    if ($signing) {
+        # Inno Setup substitutes $f with the quoted file to sign and $q with a
+        # quote. The secrets stay in the environment Invoke-CodeSigning.ps1
+        # inherits; nothing sensitive is on this command line.
+        $signer = Join-Path $PSScriptRoot 'Invoke-CodeSigning.ps1'
+        $pwsh = (Get-Process -Id $PID).Path
+        $isccArguments += '/DSign'
+        $isccArguments += "/Somrflowsign=`$q$pwsh`$q -NoProfile -NonInteractive -File `$q$signer`$q -Require -Path `$f"
+        Write-Host '  signing  : enabled (Jsign via Invoke-CodeSigning.ps1)'
+    }
+    $isccArguments += (Join-Path $repositoryRoot 'packaging\omrflow.iss')
+
+    & $Iscc @isccArguments
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed ($LASTEXITCODE)." }
 
     $installer = Join-Path $outputDir "OMRFlow-$($version.Version)-Setup-x64.exe"
@@ -105,7 +122,14 @@ unaffected.
     $size = [math]::Round((Get-Item $installer).Length / 1MB, 1)
     Write-Host ''
     Write-Host "Built $installer  -  $size MB" -ForegroundColor Green
-    Write-Host '  UNSIGNED: Windows SmartScreen will warn. See docs/wiki/Installation.md.'
+    $signature = Get-AuthenticodeSignature -LiteralPath $installer
+    if ($signing) {
+        if ($signature.Status -eq 'NotSigned') { throw "Signing was configured but $installer is not signed." }
+        Write-Host "  signed  : $($signature.Status) - $($signature.SignerCertificate.Subject)"
+    }
+    else {
+        Write-Host '  UNSIGNED: Windows SmartScreen will warn. See docs/wiki/Installation.md.'
+    }
     Write-Host "  next    : .\scripts\release\New-Checksums.ps1"
     exit 0
 }
