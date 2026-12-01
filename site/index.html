@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OMRFlow — open-source OMR exam grading</title>
+<meta name="description" content="OMRFlow is free, open-source optical mark recognition software for Windows. Design a bubble-sheet template, scan answer sheets on an ordinary scanner, review uncertain marks, reconcile attendance and export auditable results — all on your own computer.">
+<link rel="canonical" href="https://sajidlab.org/OMRFlow/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="OMRFlow — open-source OMR exam grading">
+<meta property="og:description" content="Grade bubble-sheet exams with an ordinary scanner. Transparent recognition, human review with an audit trail, results in your own workbook. MIT licensed.">
+<meta property="og:url" content="https://sajidlab.org/OMRFlow/">
+<meta property="og:image" content="https://sajidlab.org/OMRFlow/assets/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:ital,wdth,wght@0,62..125,100..900;1,62..125,100..900&display=swap" rel="stylesheet">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "OMRFlow",
+  "applicationCategory": "EducationalApplication",
+  "operatingSystem": "Windows 10, Windows 11 (64-bit)",
+  "license": "https://opensource.org/licenses/MIT",
+  "url": "https://sajidlab.org/OMRFlow/",
+  "downloadUrl": "https://github.com/sajidbuet/OMRFlow/releases",
+  "author": {"@type": "Person", "name": "Sajid Muhaimin Choudhury"},
+  "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+}
+</script>
+<style>
+:root {
+  --paper: #ffffff;
+  --paper-2: #fdf6f5;        /* the faint tint inside a printed form box */
+  --dropout: #f1b9b2;        /* OMR "dropout ink": the form's own lines */
+  --dropout-strong: #e08f86;
+  --ink: #1c2024;            /* brand ink, from the logo */
+  --ink-2: #4f5761;
+  --mark: #ac1f24;           /* brand red, from the bubble in the logo */
+  --review: #9a5b00;         /* needs a person */
+  --review-bg: #fff4e0;
+  --pencil: #2a2e33;
+  --focus: #1f5fbf;
+  --measure: 38rem;
+  --wide: 72rem;
+  --gutter: clamp(1rem, 4vw, 2.5rem);
+  --step--1: clamp(0.84rem, 0.82rem + 0.1vw, 0.9rem);
+  --step-0: clamp(1rem, 0.96rem + 0.2vw, 1.125rem);
+  --step-1: clamp(1.2rem, 1.1rem + 0.45vw, 1.45rem);
+  --step-2: clamp(1.5rem, 1.3rem + 0.9vw, 2rem);
+  --step-3: clamp(2rem, 1.6rem + 1.9vw, 3.1rem);
+  --step-4: clamp(2.6rem, 1.9rem + 3.4vw, 4.6rem);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #15181b; --paper-2: #1d1a1b; --dropout: #5a3532; --dropout-strong: #8a4a44;
+    --ink: #eceef0; --ink-2: #b4bac1; --mark: #ff6b6f; --review: #f0b04a; --review-bg: #2e2412;
+    --pencil: #e3e6e9; --focus: #7fb0ff;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #15181b; --paper-2: #1d1a1b; --dropout: #5a3532; --dropout-strong: #8a4a44;
+  --ink: #eceef0; --ink-2: #b4bac1; --mark: #ff6b6f; --review: #f0b04a; --review-bg: #2e2412;
+  --pencil: #e3e6e9; --focus: #7fb0ff;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--paper); color: var(--ink);
+  font-family: "Archivo", system-ui, sans-serif; font-size: var(--step-0);
+  font-variation-settings: "wdth" 100; line-height: 1.6;
+  font-feature-settings: "tnum" 0;
+}
+img { max-width: 100%; height: auto; display: block; }
+a { color: inherit; text-decoration-color: var(--dropout-strong); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+a:hover { text-decoration-color: var(--mark); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; border-radius: 2px; }
+.skip { position: absolute; left: -999px; top: 0; background: var(--ink); color: var(--paper); padding: .5rem 1rem; z-index: 10; }
+.skip:focus { left: 1rem; }
+.wrap { max-width: var(--wide); margin: 0 auto; padding: 0 var(--gutter); }
+h1, h2, h3 { line-height: 1.08; margin: 0; font-weight: 750; font-variation-settings: "wdth" 72; letter-spacing: -0.01em; }
+h1 { font-size: var(--step-4); }
+h2 { font-size: var(--step-3); }
+h3 { font-size: var(--step-1); font-variation-settings: "wdth" 85; letter-spacing: 0; }
+p { margin: 0 0 1em; max-width: var(--measure); }
+.lede { font-size: var(--step-1); color: var(--ink-2); line-height: 1.5; }
+
+/* ---- header ---- */
+.site-head { border-bottom: 1px solid var(--dropout); }
+.site-head .wrap { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 4.25rem; }
+.brand img { width: 92px; height: auto; }
+:root[data-theme="dark"] .brand img { filter: invert(1) hue-rotate(180deg); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .brand img { filter: invert(1) hue-rotate(180deg); } }
+.site-nav { display: flex; gap: clamp(.75rem, 2.5vw, 1.75rem); align-items: center; flex-wrap: wrap; font-size: var(--step--1); }
+.site-nav a { text-decoration: none; color: var(--ink-2); }
+.site-nav a:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--mark); }
+.theme-toggle { background: none; border: 1px solid var(--dropout-strong); color: var(--ink-2); border-radius: 999px; padding: .2rem .7rem; font: inherit; font-size: var(--step--1); cursor: pointer; }
+@media (max-width: 40rem) { .site-nav .opt { display: none; } }
+
+/* ---- hero ---- */
+.hero { padding: clamp(2.5rem, 7vw, 5.5rem) 0 clamp(2.5rem, 6vw, 4.5rem); }
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr); gap: clamp(2rem, 5vw, 4.5rem); align-items: center; }
+@media (max-width: 56rem) { .hero .wrap { grid-template-columns: 1fr; } }
+.hero h1 { max-width: 13ch; }
+.hero .lede { margin-top: 1.25rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.75rem; }
+.btn { display: inline-flex; align-items: center; gap: .5rem; padding: .8rem 1.25rem; border-radius: 6px; font-weight: 650; text-decoration: none; border: 2px solid var(--ink); }
+.btn-primary { background: var(--mark); border-color: var(--mark); color: #fff; }
+.btn-primary:hover { background: #8d181c; border-color: #8d181c; }
+.btn-ghost { color: var(--ink); }
+.btn-ghost:hover { background: var(--paper-2); }
+.alpha-note { margin-top: 1.25rem; font-size: var(--step--1); color: var(--ink-2); max-width: 34rem; }
+.alpha-note strong { color: var(--review); }
+
+/* the self-reading answer sheet */
+.sheet {
+  position: relative; background: var(--paper); border: 2px solid var(--dropout-strong);
+  border-radius: 4px; padding: 1.1rem 1.1rem 1rem; color: var(--dropout-strong);
+  box-shadow: 0 1px 0 var(--dropout), 0 18px 40px -28px rgba(172, 31, 36, .35);
+}
+.sheet-top { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--dropout); padding-bottom: .5rem; margin-bottom: .75rem; font-size: .78rem; font-variation-settings: "wdth" 80; }
+.sheet-top b { color: var(--dropout-strong); font-weight: 700; font-size: .95rem; }
+.sheet svg { width: 100%; height: auto; display: block; }
+.reg { fill: var(--ink); }
+.qnum { fill: var(--dropout-strong); font: 600 11px "Archivo", sans-serif; font-variation-settings: "wdth" 80; }
+.opt-letter { fill: var(--dropout-strong); font: 600 7.5px "Archivo", sans-serif; text-anchor: middle; dominant-baseline: central; }
+.bubble { fill: none; stroke: var(--dropout-strong); stroke-width: 1.2; }
+.pencil { fill: var(--pencil); opacity: .88; }
+.read-ring { fill: none; stroke: #1d7a46; stroke-width: 2; opacity: 0; }
+.flag-ring { fill: none; stroke: var(--review); stroke-width: 2.2; stroke-dasharray: 3 2; opacity: 0; }
+.scanline { fill: url(#scanGrad); opacity: 0; }
+.readout { margin-top: .8rem; border-top: 1px solid var(--dropout); padding-top: .65rem; color: var(--ink); font-size: .9rem; min-height: 3.6em; font-feature-settings: "tnum" 1; }
+.readout .review { color: var(--review); font-weight: 650; }
+.readout span { display: block; }
+.replay { position: absolute; right: .6rem; bottom: .55rem; background: none; border: 0; color: var(--ink-2); font: inherit; font-size: .78rem; cursor: pointer; text-decoration: underline; text-decoration-color: var(--dropout-strong); }
+.sheet figcaption { position: absolute; left: -9999px; }
+
+/* ---- sections ---- */
+section { padding: clamp(3rem, 8vw, 6rem) 0; }
+.rule { border-top: 1px solid var(--dropout); }
+.section-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: clamp(1.5rem, 5vw, 4rem); align-items: end; margin-bottom: clamp(2rem, 5vw, 3rem); }
+.section-head p { margin: 0; color: var(--ink-2); }
+@media (max-width: 52rem) { .section-head { grid-template-columns: 1fr; align-items: start; } }
+
+/* nine stages: a real sequence, so it is numbered, styled like the app's ribbon */
+.stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); border: 2px solid var(--dropout-strong); border-radius: 4px; overflow: hidden; }
+.stages li { border-right: 1px solid var(--dropout); }
+.stages li:last-child { border-right: 0; }
+.stages button { width: 100%; height: 100%; background: var(--paper); border: 0; padding: .75rem .4rem; font: inherit; color: var(--ink-2); cursor: pointer; text-align: left; display: flex; flex-direction: column; gap: .15rem; }
+.stages .n { font-variation-settings: "wdth" 70; font-weight: 800; font-size: 1.35rem; line-height: 1; color: var(--dropout-strong); font-feature-settings: "tnum" 1; }
+.stages .t { font-size: .86rem; font-weight: 600; line-height: 1.2; font-variation-settings: "wdth" 82; }
+.stages button[aria-selected="true"] { background: var(--mark); color: #fff; }
+.stages button[aria-selected="true"] .n { color: #fff; }
+.stages button:not([aria-selected="true"]):hover { background: var(--paper-2); color: var(--ink); }
+@media (max-width: 60rem) { .stages { grid-template-columns: repeat(3, minmax(0, 1fr)); } .stages li { border-bottom: 1px solid var(--dropout); } .stages li:nth-child(3n) { border-right: 0; } }
+.stage-panel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(1.5rem, 4vw, 3rem); padding: clamp(1.5rem, 4vw, 2.5rem) 0 0; }
+.stage-panel[hidden] { display: none; }
+.stage-panel h3 { font-size: var(--step-2); font-variation-settings: "wdth" 75; margin-bottom: .75rem; }
+.stage-panel ul { margin: 0; padding-left: 1.1rem; color: var(--ink-2); }
+.stage-panel li { margin-bottom: .4rem; max-width: 34rem; }
+@media (max-width: 52rem) { .stage-panel { grid-template-columns: 1fr; } }
+
+.demo { margin-top: clamp(2.5rem, 6vw, 4rem); border: 2px solid var(--dropout-strong); border-radius: 4px; overflow: hidden; background: var(--paper-2); }
+.demo figcaption { padding: .7rem 1rem; font-size: var(--step--1); color: var(--ink-2); border-top: 1px solid var(--dropout); }
+
+/* principles as form fields */
+.fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0; border-top: 2px solid var(--dropout-strong); }
+.field { padding: 1.4rem 1.4rem 1.4rem 0; border-bottom: 1px solid var(--dropout); display: grid; grid-template-columns: 1.6rem 1fr; gap: .9rem; }
+.field:nth-child(odd) { border-right: 1px solid var(--dropout); }
+.field:nth-child(even) { padding-left: 1.4rem; }
+.field p { margin: .35rem 0 0; color: var(--ink-2); }
+.box { width: 1.3rem; height: 1.3rem; border: 1.5px solid var(--dropout-strong); border-radius: 50%; margin-top: .2rem; position: relative; }
+.box::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--mark); }
+@media (max-width: 46rem) { .fields { grid-template-columns: 1fr; } .field:nth-child(odd) { border-right: 0; } .field:nth-child(even) { padding-left: 0; } }
+
+/* status table */
+.status-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: var(--step--1); min-width: 34rem; }
+th, td { text-align: left; padding: .75rem .9rem .75rem 0; border-bottom: 1px solid var(--dropout); vertical-align: top; }
+th { font-weight: 700; font-variation-settings: "wdth" 85; color: var(--ink); border-bottom: 2px solid var(--dropout-strong); }
+td:first-child { font-weight: 600; width: 30%; }
+.yes { color: #1d7a46; font-weight: 650; }
+.no { color: var(--review); font-weight: 650; }
+:root[data-theme="dark"] .yes { color: #6fd39b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .yes { color: #6fd39b; } }
+
+/* download */
+.download { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: clamp(2rem, 5vw, 4rem); }
+@media (max-width: 52rem) { .download { grid-template-columns: 1fr; } }
+.steps { counter-reset: s; list-style: none; margin: 1.5rem 0 0; padding: 0; }
+.steps li { counter-increment: s; display: grid; grid-template-columns: 2.2rem 1fr; gap: .5rem; margin-bottom: 1.1rem; max-width: 36rem; }
+.steps li::before { content: counter(s); font-weight: 800; font-variation-settings: "wdth" 70; font-size: 1.4rem; line-height: 1.2; color: var(--mark); }
+code, kbd { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .88em; background: var(--paper-2); border: 1px solid var(--dropout); border-radius: 3px; padding: .05em .35em; overflow-wrap: anywhere; }
+.aside { border: 2px solid var(--dropout-strong); border-radius: 4px; padding: 1.25rem 1.4rem; background: var(--paper-2); align-self: start; }
+.aside h3 { margin-bottom: .6rem; }
+.aside p { font-size: var(--step--1); color: var(--ink-2); }
+.aside p:last-child { margin-bottom: 0; }
+.cite { font-size: var(--step--1); background: var(--paper-2); border-left: 3px solid var(--mark); padding: .9rem 1.1rem; max-width: 46rem; overflow-wrap: anywhere; }
+
+/* footer */
+.site-foot { border-top: 2px solid var(--dropout-strong); padding: 2.25rem 0 3rem; font-size: var(--step--1); color: var(--ink-2); }
+.site-foot .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem 2rem; }
+.site-foot nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="./" aria-label="OMRFlow home"><img src="assets/logo.svg" alt="OMRFlow" width="92" height="92"></a>
+    <nav class="site-nav" aria-label="Main">
+      <a href="#workflow">How it works</a>
+      <a class="opt" href="#principles">Principles</a>
+      <a class="opt" href="#status">Status</a>
+      <a href="#download">Download</a>
+      <a href="https://github.com/sajidbuet/OMRFlow">GitHub</a>
+      <button class="theme-toggle" type="button" id="themeToggle" aria-label="Switch colour theme">Theme</button>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <div>
+        <h1 id="hero-title">Grade bubble&#8209;sheet exams on your own computer.</h1>
+        <p class="lede">OMRFlow turns an ordinary document scanner into an exam-grading station. Design the answer-sheet template once, scan the scripts, check what the software was unsure about, and get results written into your own attendance workbook.</p>
+        <div class="actions">
+          <a class="btn btn-primary" href="https://github.com/sajidbuet/OMRFlow/releases">Download for Windows</a>
+          <a class="btn btn-ghost" href="https://github.com/sajidbuet/OMRFlow">View the source</a>
+        </div>
+        <p class="alpha-note"><strong>Alpha release.</strong> Free and open source (MIT). Real examination-data qualification is still under way, so check the results it gives you before you use them. <a href="#status">What has been tested</a></p>
+      </div>
+
+      <figure class="sheet" id="sheet" aria-describedby="sheet-desc">
+        <div class="sheet-top"><b>Answer sheet</b><span>Set A</span></div>
+        <svg viewBox="0 0 320 236" role="img" aria-labelledby="sheet-title">
+          <title id="sheet-title">An answer sheet being read: nine questions read with one answer each, question 6 has two marks and is sent for review</title>
+          <defs>
+            <linearGradient id="scanGrad" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0" stop-color="#ac1f24" stop-opacity="0"/>
+              <stop offset=".85" stop-color="#ac1f24" stop-opacity=".18"/>
+              <stop offset="1" stop-color="#ac1f24" stop-opacity=".55"/>
+            </linearGradient>
+          </defs>
+          <rect class="reg" x="0" y="0" width="12" height="12"/>
+          <rect class="reg" x="308" y="0" width="12" height="12"/>
+          <rect class="reg" x="0" y="224" width="12" height="12"/>
+          <rect class="reg" x="308" y="224" width="12" height="12"/>
+          <g id="grid"></g>
+          <rect class="scanline" id="scanline" x="0" y="-30" width="320" height="30"/>
+        </svg>
+        <div class="readout" id="readout" aria-live="polite"><span>Scanned sheet ready to read.</span></div>
+        <button class="replay" type="button" id="replay">Read it again</button>
+        <p id="sheet-desc" hidden>An illustration of what OMRFlow does with each scanned sheet: it finds the four corner markers, reads every question, and refuses to guess when a question has two marks.</p>
+      </figure>
+    </div>
+  </section>
+
+  <section id="workflow" class="rule" aria-labelledby="workflow-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="workflow-title">Nine stages, from blank sheet to merit list</h2>
+        <p>The application window follows the job itself. Each stage is one step of a real examination, in order, and the work of every stage is saved inside the project folder as you go.</p>
+      </div>
+
+      <ol class="stages" role="tablist" aria-label="Workflow stages" id="stages"></ol>
+      <div id="panels"></div>
+
+      <figure class="demo">
+        <img src="assets/omrflow-workflow.gif" width="1200" height="675" loading="lazy" alt="OMRFlow moving through a demonstration project: the compact stage ribbon, the Template stage with a marked-up answer sheet, the Scan stage reading a sheet and listing the roll number, set code and answers, then the Attendance and Reports stages.">
+        <figcaption>Captured from the running application with a demonstration project and one real template.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="principles" class="rule" aria-labelledby="principles-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="principles-title">It tells you what it could not read</h2>
+        <p>Exam results have to be defensible. OMRFlow is built so that every number in a result can be traced back to a scanned page, a reading, and the person who confirmed it.</p>
+      </div>
+      <div class="fields">
+        <div class="field"><span class="box" aria-hidden="true"></span><div><h3>No silent guesses</h3><p>A blank, a double mark or a faint mark is reported as exactly that. It is never quietly turned into the answer it nearly looked like.</p></div></div>
+        <div class="field"><span class="box" aria-hidden="true"></span><div><h3>Every correction is on the record</h3><p>When a reviewer changes a reading, the original machine reading stays beside it, with the reviewer's name and reason. Nothing is overwritten.</p></div></div>
+        <div class="field"><span class="box" aria-hidden="true"></span><div><h3>Nothing leaves your computer</h3><p>A project is a folder on your disk. OMRFlow has no account, no cloud service and no telemetry, and it uploads nothing.</p></div></div>
+        <div class="field"><span class="box" aria-hidden="true"></span><div><h3>Interruptions don't cost you work</h3><p>A sheet shown as read is already saved. If the program crashes or is closed mid-run, the project reopens where it was, without reading those sheets again.</p></div></div>
+        <div class="field"><span class="box" aria-hidden="true"></span><div><h3>Any scan, the same reading</h3><p>Each page is straightened for rotation, skew and perspective before anything is measured, and template positions are scale-free, so one template works at any scan resolution.</p></div></div>
+        <div class="field"><span class="box" aria-hidden="true"></span><div><h3>Your workbook, your format</h3><p>Results are written into a copy of your own attendance workbook, keeping your columns, fonts, merged cells and logo.</p></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="status" class="rule" aria-labelledby="status-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="status-title">What has been tested, and what has not</h2>
+        <p>OMRFlow is in Alpha. This table separates what is built from what has been checked against real exams, so you can decide how far to rely on it.</p>
+      </div>
+      <div class="status-wrap">
+        <table>
+          <thead><tr><th scope="col">Area</th><th scope="col">Status</th><th scope="col">Detail</th></tr></thead>
+          <tbody>
+            <tr><td>Core workflow</td><td class="yes">Implemented</td><td>All nine stages, from template design to Excel and PDF reports.</td></tr>
+            <tr><td>Automated tests</td><td class="yes">Passing</td><td>More than 7,000 automated tests on Windows and Ubuntu.</td></tr>
+            <tr><td>Multi-scanner intake</td><td class="yes">Synthetic campaign passed</td><td>Three simulated scanners and 10,189 files, with the program forcibly stopped and restarted during the run. Synthetic data on a local disk.</td></tr>
+            <tr><td>Installer and upgrade</td><td class="yes">Checked</td><td>Install, launch, uninstall and an in-place upgrade from the previous Alpha, with user data kept.</td></tr>
+            <tr><td>Real exam scripts at scale</td><td class="no">Not yet</td><td>No full real cohort has been processed end to end. The author has run it on sample sheets.</td></tr>
+            <tr><td>Scanning room with real operators</td><td class="no">Not yet</td><td>Required before the first Beta release.</td></tr>
+            <tr><td>Network-share (SMB) scanner folders</td><td class="no">Not supported yet</td><td>Keep projects and scanner folders on a local disk.</td></tr>
+            <tr><td>Code signing</td><td class="no">Not yet</td><td>Installers are currently unsigned, so Windows SmartScreen will warn. See the <a href="code-signing-policy/">code signing policy</a>.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="margin-top:1.25rem;font-size:var(--step--1);color:var(--ink-2)">The full list is in <a href="https://github.com/sajidbuet/OMRFlow/blob/main/docs/wiki/Known-Limitations.md">Known Limitations</a>.</p>
+    </div>
+  </section>
+
+  <section id="download" class="rule" aria-labelledby="download-title">
+    <div class="wrap download">
+      <div>
+        <h2 id="download-title">Install it</h2>
+        <p class="lede" style="margin-top:1rem">Windows 10 (version 1809) or Windows 11, 64-bit. Python is not needed; everything OMRFlow uses is inside the installer.</p>
+        <ol class="steps">
+          <li><span>Download <code>OMRFlow-&lt;version&gt;-Setup-x64.exe</code> and <code>SHA256SUMS.txt</code> from the <a href="https://github.com/sajidbuet/OMRFlow/releases">releases page</a>.</span></li>
+          <li><span>Check the file: run <code>certutil -hashfile OMRFlow-&lt;version&gt;-Setup-x64.exe SHA256</code> and compare the result with the line in <code>SHA256SUMS.txt</code>. If they differ, delete the file.</span></li>
+          <li><span>Run the installer. It installs for your user account and needs no administrator rights. SmartScreen will say the publisher is unknown: choose <strong>More info</strong>, then <strong>Run anyway</strong>.</span></li>
+          <li><span>Open OMRFlow and follow the <a href="https://github.com/sajidbuet/OMRFlow/blob/main/docs/wiki/Quick-Start.md">Quick Start</a>.</span></li>
+        </ol>
+        <div class="actions">
+          <a class="btn btn-primary" href="https://github.com/sajidbuet/OMRFlow/releases">Go to releases</a>
+          <a class="btn btn-ghost" href="https://github.com/sajidbuet/OMRFlow/blob/main/docs/wiki/Installation.md">Installation guide</a>
+        </div>
+      </div>
+      <aside class="aside" aria-labelledby="av-title">
+        <h3 id="av-title">If your antivirus objects</h3>
+        <p>Some antivirus products have flagged OMRFlow's unsigned installer. New, unsigned programs have no reputation yet, and programs packaged with PyInstaller share a launcher that malware also uses.</p>
+        <p>Release builds now compile their own launcher, and signing will be added as soon as a certificate is in place. If your antivirus still flags the installer, check its SHA-256 checksum and report a false positive to the vendor, or run OMRFlow <a href="https://github.com/sajidbuet/OMRFlow/blob/main/docs/DEVELOPMENT_GUIDE.md">from source</a>.</p>
+        <p>Your projects, settings and logs live in your user profile and are untouched by installing, upgrading or uninstalling.</p>
+      </aside>
+    </div>
+  </section>
+
+  <section id="cite" class="rule" aria-labelledby="cite-title">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="cite-title">Use it, change it, cite it</h2>
+        <p>OMRFlow is MIT licensed. Every release is archived on Zenodo with a DOI, so a paper or an examination report can name the exact version it used.</p>
+      </div>
+      <p class="cite">Choudhury, S. M. <em>OMRFlow: open-source optical mark recognition and examination processing software.</em> Zenodo. <a href="https://doi.org/10.5281/zenodo.22943575">https://doi.org/10.5281/zenodo.22943575</a></p>
+      <p style="font-size:var(--step--1);color:var(--ink-2)">Bug reports and questions go to <a href="https://github.com/sajidbuet/OMRFlow/issues">GitHub Issues</a>. Please never attach real candidate data, answer keys or scanned scripts.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <span>OMRFlow is developed by <a href="https://www.sajid.bd/">Dr. Sajid Muhaimin Choudhury</a>. Free and open source under the MIT License.</span>
+    <nav aria-label="Footer">
+      <a href="https://github.com/sajidbuet/OMRFlow">Source</a>
+      <a href="https://github.com/sajidbuet/OMRFlow/releases">Releases</a>
+      <a href="https://github.com/sajidbuet/OMRFlow/blob/main/docs/USER_GUIDE.md">User guide</a>
+      <a href="code-signing-policy/">Code signing policy</a>
+      <a href="code-signing-policy/#privacy">Privacy</a>
+    </nav>
+  </div>
+</footer>
+
+<script>
+(() => {
+  /* theme */
+  const root = document.documentElement;
+  const toggle = document.getElementById('themeToggle');
+  const read = () => { try { return localStorage.getItem('omrflow-theme'); } catch { return null; } };
+  const saved = read();
+  if (saved) root.dataset.theme = saved;
+  toggle.addEventListener('click', () => {
+    const dark = root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    root.dataset.theme = dark ? 'light' : 'dark';
+    try { localStorage.setItem('omrflow-theme', root.dataset.theme); } catch {}
+  });
+
+  /* the answer sheet */
+  const NS = 'http://www.w3.org/2000/svg';
+  const answers = [1, 3, 0, 2, 2, [0, 2], 1, 3, 0, 1];  // question 6 has two marks
+  const letters = 'ABCD';
+  const grid = document.getElementById('grid');
+  const cols = [{ x: 30, from: 0 }, { x: 180, from: 5 }];
+  const rowY = i => 40 + i * 38;
+  const marks = [];
+  const el = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  cols.forEach(col => {
+    for (let r = 0; r < 5; r++) {
+      const q = col.from + r, y = rowY(r);
+      const t = el('text', { x: col.x, y: y + 4, class: 'qnum' }); t.textContent = q + 1; grid.appendChild(t);
+      const chosen = [].concat(answers[q]);
+      for (let o = 0; o < 4; o++) {
+        const cx = col.x + 28 + o * 26;
+        grid.appendChild(el('circle', { cx, cy: y, r: 9, class: 'bubble' }));
+        const l = el('text', { x: cx, y, class: 'opt-letter' }); l.textContent = letters[o]; grid.appendChild(l);
+        if (chosen.includes(o)) {
+          grid.appendChild(el('circle', { cx, cy: y, r: 7.2, class: 'pencil' }));
+        }
+      }
+      const ring = chosen.length > 1
+        ? el('rect', { x: col.x + 16, y: y - 13, width: 106, height: 26, rx: 13, class: 'flag-ring' })
+        : el('circle', { cx: col.x + 28 + chosen[0] * 26, cy: y, r: 11.5, class: 'read-ring' });
+      grid.appendChild(ring);
+      marks.push({ q, chosen, ring, y });
+    }
+  });
+  marks.sort((a, b) => a.y - b.y || a.q - b.q);
+
+  const readout = document.getElementById('readout');
+  const scan = document.getElementById('scanline');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const summary = () => {
+    const read = answers.map((a, i) => Array.isArray(a) ? null : `${i + 1}${letters[a]}`).filter(Boolean).join('  ');
+    readout.innerHTML = `<span>Read 9 of 10: ${read}</span><span class="review">Question 6 has two marks (A and C). Sent to a reviewer, not guessed.</span>`;
+  };
+  let timers = [];
+  const run = () => {
+    timers.forEach(clearTimeout); timers = [];
+    marks.forEach(m => { m.ring.style.transition = 'none'; m.ring.style.opacity = 0; });
+    if (reduced) { marks.forEach(m => m.ring.style.opacity = 1); summary(); return; }
+    readout.innerHTML = '<span>Finding the corner markers and straightening the page…</span>';
+    scan.style.opacity = 1;
+    const start = performance.now(), dur = 2200;
+    const step = now => {
+      const p = Math.min(1, (now - start) / dur), y = -30 + p * 266;
+      scan.setAttribute('y', y);
+      marks.forEach(m => { if (y + 30 >= m.y && m.ring.style.opacity === '0') { m.ring.style.transition = 'opacity .25s'; m.ring.style.opacity = 1; } });
+      if (p < 1) requestAnimationFrame(step); else { scan.style.opacity = 0; summary(); }
+    };
+    timers.push(setTimeout(() => requestAnimationFrame(step), 500));
+  };
+  document.getElementById('replay').addEventListener('click', run);
+  const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { run(); io.disconnect(); } }, { threshold: .4 });
+  io.observe(document.getElementById('sheet'));
+
+  /* stages */
+  const stages = [
+    ['Project', 'Start an examination', ['A project is one folder on your disk holding everything about one examination.', 'Describe the examination and its question-paper sets, such as Set A and Set B.', 'Open a recent project, or check, back up and restore one.']],
+    ['Template', 'Mark up the answer sheet once', ['Load a blank answer sheet and place the corner registration markers, bubble grids, roll-number and set-code fields.', 'Adjust single bubbles where the printing is uneven, then validate the template.', 'Positions are stored scale-free, so the template works at any scan resolution.']],
+    ['Calibrate', 'Tune it on real scans', ['Load a few representative scanned sheets and see exactly how each bubble is read.', 'Move the thresholds and watch the readings and the quality summary update immediately.', 'Uses the same recognition as the Scan stage, never a separate one.']],
+    ['Scan', 'Read the scripts', ['Point OMRFlow at a folder of scans, or at several scanners’ folders while scanning is still going on.', 'Sheets are read in parallel on every processor core, with the same results on any number of cores.', 'Each sheet is saved the moment it is read, so a crash does not lose finished work.']],
+    ['Resolve', 'Decide what the machine could not', ['A queue of everything uncertain: double marks, faint marks, unreadable roll numbers, duplicates.', 'Each decision records the reviewer’s name and reason beside the original reading.', 'A badly scanned sheet can be rejected and rescanned, keeping the link to the original.']],
+    ['Attendance', 'Match scripts to candidates', ['Import your own attendance workbook as the candidate list.', 'Unknown, duplicate and missing scripts, and candidates marked absent who handed in a script, are each listed for an explicit decision.', 'Nothing is matched by guesswork.']],
+    ['Answer Key', 'Set the correct answers', ['One key per question-paper set, from a filled solution sheet or typed in.', 'A key must be verified before it can be used for scoring.', 'Correcting a verified key creates the next revision instead of editing it in place.']],
+    ['Results', 'Score and rank', ['Negative marking, defective questions and per-set keys.', 'Standard competition ranking.', 'A results dashboard with score distributions and per-question statistics.']],
+    ['Reports', 'Produce the workbooks', ['Results written into a copy of your own attendance workbook, keeping its format and logo.', 'Roll-wise and merit-wise reports, question statistics and a mark-distribution histogram.', 'PDF export through LibreOffice. Every file is timestamped and nothing is overwritten without asking.']]
+  ];
+  const list = document.getElementById('stages'), panels = document.getElementById('panels');
+  const tabs = stages.map(([name, title, points], i) => {
+    const li = document.createElement('li'); li.setAttribute('role', 'presentation');
+    const b = document.createElement('button');
+    Object.assign(b, { type: 'button', id: `tab-${i}` });
+    b.setAttribute('role', 'tab'); b.setAttribute('aria-controls', `panel-${i}`);
+    b.innerHTML = `<span class="n">${i + 1}</span><span class="t">${name}</span>`;
+    li.appendChild(b); list.appendChild(li);
+    const p = document.createElement('div');
+    Object.assign(p, { id: `panel-${i}`, className: 'stage-panel', hidden: true });
+    p.setAttribute('role', 'tabpanel'); p.setAttribute('aria-labelledby', `tab-${i}`); p.tabIndex = 0;
+    p.innerHTML = `<div><h3>${title}</h3><p style="color:var(--ink-2)">Stage ${i + 1} of 9: ${name}</p></div><ul>${points.map(t => `<li>${t}</li>`).join('')}</ul>`;
+    panels.appendChild(p);
+    b.addEventListener('click', () => select(i));
+    b.addEventListener('keydown', e => {
+      const k = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (k) { e.preventDefault(); const n = (i + k + stages.length) % stages.length; select(n); tabs[n].b.focus(); }
+      if (e.key === 'Home') { e.preventDefault(); select(0); tabs[0].b.focus(); }
+      if (e.key === 'End') { e.preventDefault(); select(8); tabs[8].b.focus(); }
+    });
+    return { b, p };
+  });
+  const select = i => tabs.forEach((t, j) => {
+    t.b.setAttribute('aria-selected', String(i === j)); t.b.tabIndex = i === j ? 0 : -1; t.p.hidden = i !== j;
+  });
+  select(0);
+})();
+</script>
+</body>
+</html>
