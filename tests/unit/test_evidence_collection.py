@@ -296,7 +296,7 @@ class TestEvidencePackage:
         finally:
             copy.close()
         summary = (package / "SUMMARY.md").read_text("utf-8")
-        assert "Hand-checked sample: 2 sheets, 1 agreed" in summary
+        assert "Operator-flagged sheets: 1 verified correct by hand, 1 with a wrong" in summary
         assert "Scan | 1.5 min" in summary
         assert "candidate data" in summary
         assert seen[-1][0] == seen[-1][1]

@@ -396,7 +396,7 @@ def build_summary(snapshot: Path, project_root: Path) -> str:
         )
         lines += ["## Operator actions (audit ledger)", ""]
         lines += _table(
-            _query(connection, "SELECT coalesce(reviewer, '') || ': ' || action, count(*) "
+            _query(connection, "SELECT coalesce(nullif(reviewer, ''), '(system)') || ': ' || action, count(*) "
                    "FROM audit_event GROUP BY reviewer, action ORDER BY count(*) DESC"),
             ("Operator: action", "Events"),
         )
@@ -415,10 +415,13 @@ def build_summary(snapshot: Path, project_root: Path) -> str:
     wrong = (counts[sheet_notes.NoteCategory.MACHINE_WRONG]
              + counts[sheet_notes.NoteCategory.IDENTITY_WRONG])
     if verified + wrong:
+        # No percentage on purpose: wrong readings are flagged when noticed
+        # and correct ones when someone chooses to check, so the ratio of the
+        # two is not an accuracy rate.
         lines += [
-            f"Hand-checked sample: {verified + wrong} sheets, {verified} agreed with the "
-            f"machine, {wrong} did not ({verified / (verified + wrong):.1%} agreement). "
-            "A convenience sample chosen by the operator, not a random one.",
+            f"Operator-flagged sheets: {verified} verified correct by hand, {wrong} with a "
+            "wrong reading. Chosen by the operator, not sampled at random - not an "
+            "accuracy rate.",
             "",
         ]
 
