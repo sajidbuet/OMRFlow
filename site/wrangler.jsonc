@@ -1,0 +1,27 @@
+// Cloudflare Worker that serves the OMRFlow website at https://sajidlab.org/OMRFlow/.
+//
+// No account ID, API token or other secret belongs in this file: the account
+// comes from the CLOUDFLARE_ACCOUNT_ID environment variable and the credentials
+// from `wrangler login` (stored outside the repository) or, in CI, from the
+// CLOUDFLARE_API_TOKEN repository secret. Deploy with site/deploy.ps1.
+{
+  "name": "omrflow-site",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-27",
+  // site/deploy.ps1 copies the pages into site-dist/OMRFlow/, so a file's path
+  // in the asset store equals its URL path on sajidlab.org.
+  "assets": {
+    "directory": "../site-dist",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  },
+  // Only this path of sajidlab.org reaches the Worker; GitHub Pages keeps
+  // serving everything else (the home page, /mavilera/, ...).
+  "routes": [
+    { "pattern": "sajidlab.org/OMRFlow*", "zone_name": "sajidlab.org" },
+    { "pattern": "sajidlab.org/omrflow*", "zone_name": "sajidlab.org" }
+  ],
+  "workers_dev": true,
+  "preview_urls": false
+}

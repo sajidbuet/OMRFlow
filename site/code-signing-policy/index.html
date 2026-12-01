@@ -54,12 +54,11 @@ footer { border-top:2px solid var(--dropout-strong); padding:2rem 0 3rem; font-s
     <p class="lede">How OMRFlow's Windows releases are built and signed, who may approve a signed release, and what OMRFlow does with your data.</p>
 
     <div class="status">
-      <strong>Current status.</strong> OMRFlow has applied to SignPath Foundation for free code signing of open-source software. Until that is approved and in place, Windows releases are published <strong>unsigned</strong>, and Windows SmartScreen warns that the publisher is unknown. Every release carries a <code>SHA256SUMS.txt</code> so you can check the installer you downloaded.
+      <strong>Current status.</strong> OMRFlow's Windows releases are <strong>not code-signed</strong>. Windows SmartScreen warns that the publisher is unknown, and some antivirus products may flag the installer. Code signing is planned but not scheduled; when it is introduced, this page will name the certificate and its provider. Until then, every release carries a <code>SHA256SUMS.txt</code> so you can check the installer you downloaded.
     </div>
 
-    <p class="attribution">Free code signing provided by <a href="https://about.signpath.io">SignPath.io</a>, certificate by <a href="https://signpath.org">SignPath Foundation</a></p>
-
-    <h2>What is signed</h2>
+    <h2>What will be signed</h2>
+    <p>The rules below are the policy that applies once signing is in place.</p>
     <p>Only OMRFlow's own Windows release artifacts: the OMRFlow executable, the installer (<code>OMRFlow-&lt;version&gt;-Setup-x64.exe</code>) and the uninstaller it contains. Every file is built from the public source code in <a href="https://github.com/sajidbuet/OMRFlow">github.com/sajidbuet/OMRFlow</a>. Third-party open-source components inside the installer (Python, Qt, OpenCV and others) are included as their upstream projects publish them.</p>
 
     <h2>How a release is built</h2>
@@ -79,7 +78,7 @@ footer { border-top:2px solid var(--dropout-strong); padding:2rem 0 3rem; font-s
         <tr><td>Approvers</td><td>Decide whether a given release may be signed, and approve each signing request.</td><td><a href="https://github.com/sajidbuet">Sajid Muhaimin Choudhury (@sajidbuet)</a></td></tr>
       </tbody>
     </table>
-    <p>All team members use multi-factor authentication for both GitHub and SignPath.</p>
+    <p>All team members use multi-factor authentication for GitHub and for any signing service the project adopts.</p>
 
     <h2 id="privacy">Privacy policy</h2>
     <p>This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.</p>

@@ -1,15 +1,35 @@
 # OMRFlow website
 
-Static landing page for `https://sajidlab.org/OMRFlow/` (GitHub Pages project
-site of this repository, behind the `sajidlab.org` Cloudflare proxy) and the
-code signing policy SignPath Foundation requires (`code-signing-policy/`).
+The landing page at `https://sajidlab.org/OMRFlow/` and the code signing
+policy (`code-signing-policy/`). Plain HTML/CSS/JS with relative references;
+no build step beyond copying.
 
-No build step: plain HTML/CSS/JS, every reference relative, so the same files
-work at `/OMRFlow/` and at the root of a Cloudflare Pages preview.
+## How it is served
 
-- Stage (preview): `npx wrangler pages deploy site --project-name omrflow-site --branch staging`
-- Live: publish the contents of `site/` to the `gh-pages` branch and set
-  Settings → Pages → source `gh-pages` / root. Leave the custom domain empty
-  (it belongs to the `sajidbuet.github.io` user site).
+`sajidlab.org` is proxied by Cloudflare in front of GitHub Pages. The
+Cloudflare Worker `omrflow-site` (`wrangler.jsonc`, `worker.js`) is attached
+only to the routes `sajidlab.org/OMRFlow*` and `sajidlab.org/omrflow*`; every
+other path (the home page, `/mavilera/`, ...) still goes to GitHub Pages.
+Static files are served first; `worker.js` runs only when no file matches, to
+redirect other spellings of the path to `/OMRFlow/` and to return 404.
+
+Preview: `https://omrflow-site.sajid-b51.workers.dev/OMRFlow/`.
+
+## Deploying
+
+```powershell
+npx wrangler login                                  # once; stored in your user profile
+$env:CLOUDFLARE_ACCOUNT_ID = '<account id>'         # not committed
+.\site\deploy.ps1 -DryRun                           # build site-dist/ and check
+.\site\deploy.ps1                                   # deploy
+```
+
+`deploy.ps1` copies the pages to `site-dist/OMRFlow/` (git-ignored) so that
+asset paths equal URL paths, adds `_headers`, and runs `wrangler deploy`.
+
+**No credentials in the repository.** The account ID comes from the
+environment, the login from `wrangler login` (outside the repository), and a
+future CI deploy would use a `CLOUDFLARE_API_TOKEN` repository secret.
+`.wrangler/`, `.dev.vars*`, `.env*` and `site-dist/` are git-ignored.
 
 Images in `assets/` are copies of `docs/images/` and the branding folder.
