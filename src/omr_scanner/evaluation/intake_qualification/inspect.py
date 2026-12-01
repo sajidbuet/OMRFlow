@@ -36,7 +36,12 @@ def settle_journal(project: Path) -> bool:
     records that it did (the crash harness's technique).
     """
     journal = project / "database.sqlite-journal"
-    if not journal.is_file() or journal.stat().st_size == 0:
+    try:
+        # One stat, not is_file() then stat(): a journal gone in between has
+        # nothing to roll back (the crash harness met that race).
+        if journal.stat().st_size == 0:
+            return False
+    except FileNotFoundError:
         return False
     connection = sqlite3.connect(project / "database.sqlite", timeout=30)
     try:

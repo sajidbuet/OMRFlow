@@ -23,7 +23,6 @@ from PySide6.QtWidgets import QApplication
 from sqlalchemy import func, select
 from tests.crash.harness import kill, wait_for
 from tests.crash.test_phase7_kills import SHEETS, launch, paused, prepare, read
-from tests.engine_rig import digest
 
 from omr_scanner.config import AppConfig
 from omr_scanner.database.models import BatchScan, ScanBatch, ScanSession
@@ -89,10 +88,13 @@ def test_a_real_kill_then_reopen_shows_committed_counts_before_start(qtbot, tmp_
     log = tmp_path / "recover.jsonl"
     child = launch(
         root, log, "engine", session=session_id, expect=10, pause="in_commit",
-        sheet=digest(SHEETS[3]),  # the stored copy's name is its content hash
+        # The fourth commit, not a named sheet: sheets are read in folder
+        # listing order, which ext4 does not sort, so a named sheet (a3) was
+        # sometimes read first and the kill landed with nothing committed.
+        commit_number=4,
         force_lock=False,
     )
-    wait_for(child, paused, timeout=300, what="inside the commit of a3")
+    wait_for(child, paused, timeout=300, what="inside the fourth commit")
     assert kill(child).uncontained == ()
     done_before = committed(root)
     shape_before = structure(root)

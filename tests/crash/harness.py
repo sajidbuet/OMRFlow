@@ -325,7 +325,13 @@ def settle_journal(project: Path) -> bool:
     import sqlite3
 
     journal = project / "database.sqlite-journal"
-    if not journal.is_file() or journal.stat().st_size == 0:
+    try:
+        # One stat, not is_file() then stat(): a journal that disappears in
+        # between (seen once locally, cause not identified) raised
+        # FileNotFoundError. A journal that is gone has nothing to roll back.
+        if journal.stat().st_size == 0:
+            return False
+    except FileNotFoundError:
         return False
     connection = sqlite3.connect(project / "database.sqlite")
     try:

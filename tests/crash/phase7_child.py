@@ -8,7 +8,8 @@ application does (migration, lock) and performs one ``--op``:
 * ``engine`` - the continuous engine on the real filesystem until caught up
   (the restart sequence first). ``--pause`` stops it at a boundary:
   ``in_commit`` (inside the work-unit transaction of the commit holding
-  ``--sheet``: result rows flushed, decision and commit not yet) or
+  ``--sheet``, or of commit number ``--commit-number`` when no sheet is
+  named: result rows flushed, decision and commit not yet) or
   ``syncing_duplicates`` (the commit holding ``--sheet`` is durable, its
   cross-sheet duplicate pass not yet run).
 * ``reject`` - confirm the suggested rescan of ``--scan`` (``reject_scan``).
@@ -65,6 +66,10 @@ def main() -> int:
     parser.add_argument("--scan", type=int, default=0)
     parser.add_argument("--replacement", type=int, default=0)
     parser.add_argument("--sheet", default="")
+    # The order sheets are read in follows the folder listing, which is not
+    # sorted (ext4 lists in hash order): a kill meant to land after some
+    # commits names the commit by number, not by a sheet that may come first.
+    parser.add_argument("--commit-number", type=int, default=0)
     parser.add_argument("--pause", default="")
     parser.add_argument("--expect", type=int, default=0)
     parser.add_argument("--force-lock", action="store_true")
@@ -119,9 +124,17 @@ def main() -> int:
             def submitted(self, claim: Any) -> None:
                 log.write("submitted", sheet=Path(claim.path).stem, scan_id=claim.scan_id)
 
+            commits = 0
+
             def before_commit(self, batch_id: str, claims: Any) -> None:
                 sheets = {Path(item.path).stem for item in claims}
-                if arguments.pause == "in_commit" and arguments.sheet in sheets:
+                self.commits += 1
+                due = (
+                    arguments.sheet in sheets
+                    if arguments.sheet
+                    else self.commits == arguments.commit_number
+                )
+                if arguments.pause == "in_commit" and due:
                     armed["flush"] = True
 
             def committed(self, batch_id: str, claims: Any) -> None:
