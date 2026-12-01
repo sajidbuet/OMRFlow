@@ -15,7 +15,7 @@ auditable Excel results locally.
 conflicts, reconcile candidate attendance, evaluate MCQ examinations and
 generate auditable results — entirely on your own machine.**
 
-[![Release](https://img.shields.io/badge/release-0.1.1--alpha.0-AC1F24)](https://github.com/sajidbuet/OMRFlow/releases)
+[![Release](https://img.shields.io/badge/release-0.1.1--alpha.1-AC1F24)](https://github.com/sajidbuet/OMRFlow/releases)
 [![Status](https://img.shields.io/badge/status-Alpha-orange)](docs/wiki/Known-Limitations.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-blue)](docs/wiki/Installation.md)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue)](pyproject.toml)
@@ -150,7 +150,7 @@ also the window's title bar:
 
 ## Current release status
 
-**`0.1.1-alpha.0`** — the current Alpha build.
+**`0.1.1-alpha.1`** — the current Alpha build.
 
 | | |
 |---|---|
@@ -164,7 +164,7 @@ claim a maturity its version does not support.
 
 ## Download and installation
 
-Get `OMRFlow-0.1.1-alpha.0-Setup-x64.exe` from the
+Get `OMRFlow-0.1.1-alpha.1-Setup-x64.exe` from the
 **[Releases page](https://github.com/sajidbuet/OMRFlow/releases)**. No Python
 required.
 
@@ -173,7 +173,7 @@ unsigned, so the checksum is how you confirm you have the file that was
 built:
 
 ```powershell
-certutil -hashfile OMRFlow-0.1.1-alpha.0-Setup-x64.exe SHA256
+certutil -hashfile OMRFlow-0.1.1-alpha.1-Setup-x64.exe SHA256
 ```
 
 > ⚠️ **Your antivirus may flag the installer.** OMRFlow's installer is
@@ -222,7 +222,7 @@ If OMRFlow is useful in your work, please consider citing it using the
 
 ## Development status
 
-**Current release: `0.1.1-alpha.0`** — published 2026-12-01 as a GitHub
+**Current release: `0.1.1-alpha.1`** — published 2026-12-01 as a GitHub
 [pre-release](https://github.com/sajidbuet/OMRFlow/releases/tag/v0.1.1-alpha.0)
 (tag at `b07d389`, unsigned, with owner waivers: SMB not supported).
 
