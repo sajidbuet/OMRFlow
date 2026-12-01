@@ -360,19 +360,44 @@ def test_case_01_clean_close_halfway_through_scan(tmp_path, sheets_dir, referenc
     )
 
 
+KILL_ATTEMPTS = 3
+"""Free-running kills tried before case 2 gives up on landing one mid-run."""
+
+
 def test_case_02_forced_kill_halfway_through_scan(tmp_path, sheets_dir):
-    project = new_project(tmp_path)
-    child = h.launch(project, log(tmp_path, "run1"), "scan", scans=sheets_dir, workers=WORKERS)
-    h.wait_for(
-        child,
-        lambda events: len(h.committed_names(events)) >= SHEETS // 2,
-        timeout=CHILD_TIMEOUT,
-        what="half the sheets committed",
-    )
-    killed = h.kill(child)  # free-running: sheets are in the workers right now
-    committed = committed_now(project)
-    assert set(h.committed_names(killed.events)) <= committed
-    assert SHEETS // 2 <= len(committed) < SHEETS
+    # A free-running kill races the run. On a loaded machine the poll that
+    # sees half the sheets committed can come so late that every readable
+    # sheet is committed by the time the kill lands (one of the SHEETS is an
+    # exact duplicate and is never read), and a batch with nothing left to
+    # read is - by design - not restored on reopen (scan_recovery.
+    # restore_targets). That is not the case under test, so such a kill is
+    # retried on a fresh project; a kill that never lands mid-run fails.
+    every_sheet = {f"sheet_{i:05d}.png" for i in range(SHEETS)}
+    for attempt in range(1, KILL_ATTEMPTS + 1):
+        workspace = tmp_path / f"attempt{attempt}"
+        workspace.mkdir()
+        project = new_project(workspace)
+        child = h.launch(
+            project, log(workspace, "run1"), "scan", scans=sheets_dir, workers=WORKERS
+        )
+        h.wait_for(
+            child,
+            lambda events: len(h.committed_names(events)) >= SHEETS // 2,
+            timeout=CHILD_TIMEOUT,
+            what="half the sheets committed",
+        )
+        killed = h.kill(child)  # free-running: sheets are in the workers right now
+        committed = committed_now(project)
+        assert set(h.committed_names(killed.events)) <= committed
+        assert SHEETS // 2 <= len(committed) < SHEETS
+        if every_sheet - committed - exact_duplicates(project):
+            break
+    else:
+        raise AssertionError(
+            f"in {KILL_ATTEMPTS} attempts the run committed every readable sheet "
+            "before the kill landed"
+        )
+    tmp_path = workspace
 
     later = resume_to_end(project, tmp_path, "resume")
     assert opened(later)["scan_entries_with_result"] == len(committed)
@@ -385,7 +410,7 @@ def test_case_02_forced_kill_halfway_through_scan(tmp_path, sheets_dir):
     found = assert_consistent(project)
     evidence(
         "case_02", kill_point=f"free-running kill once >= {SHEETS // 2} commits logged",
-        kill_landed_inside_a_commit=killed.hot_journal,
+        kill_landed_inside_a_commit=killed.hot_journal, kill_attempts=attempt,
         committed_before=len(committed), retried=len(again),
         reread=reread_count(committed, later),
         reopened_counts=opened(later)["scan_counts_label"], health=found.health_codes,

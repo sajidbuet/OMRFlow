@@ -152,6 +152,41 @@ def _reconstructed(window: object) -> dict[str, object]:
     }
 
 
+def _database_facts(window: object) -> dict[str, object]:
+    """What the database held right after the open: the inputs of the restore."""
+    from sqlalchemy import func, select
+
+    from omr_scanner.database.models import BatchScan, ScanBatch
+    from omr_scanner.services import scan_recovery, scan_sessions
+
+    database = window._session.database  # type: ignore[attr-defined]
+    try:
+        with database.session() as session:
+            batches = [
+                {"batch_id": b.batch_id, "status": b.status, "created_at": b.created_at}
+                for b in session.scalars(select(ScanBatch)).all()
+            ]
+            statuses = {
+                str(status): int(count)
+                for status, count in session.execute(
+                    select(BatchScan.status, func.count()).group_by(BatchScan.status)
+                ).all()
+            }
+        active = scan_sessions.active_scan_session(database)
+        targets = scan_recovery.restore_targets(database)
+    except Exception as exc:  # evidence only: never fail the child over it
+        return {"error": repr(exc)}
+    scan = window._scan_page()  # type: ignore[attr-defined]
+    return {
+        "batches": batches,
+        "scan_statuses": statuses,
+        "active_scan_session": getattr(active, "scan_session_id", None),
+        "restore_scan_batch": targets.scan_batch_id,
+        "restore_resolve_batch": targets.resolve_batch_id,
+        "scan_page_restored_batch": getattr(scan, "_restored_batch_id", None),
+    }
+
+
 def _leave(code: int) -> None:
     """End the child once the application's own close path has run.
 
@@ -237,6 +272,16 @@ def main(argv: list[str] | None = None) -> int:
 
     fault_file = arguments.log.with_suffix(".fault.txt").open("w", encoding="utf-8")
     faulthandler.enable(file=fault_file, all_threads=True)
+    # The application's own log (recovery, restore, swallowed exceptions)
+    # beside the evidence log: a failure seen only on a CI runner is then
+    # diagnosable from the files that run keeps.
+    import logging
+
+    logging.basicConfig(
+        filename=str(arguments.log.with_suffix(".app.log")),
+        level=logging.INFO,
+        format="%(asctime)s %(process)d %(threadName)s %(name)s %(levelname)s %(message)s",
+    )
     log.write("child_started", action=arguments.action, argv=sys.argv[1:])
     if arguments.action == "legacy_scan":
         return _legacy_scan(arguments, log)
@@ -265,6 +310,7 @@ def main(argv: list[str] | None = None) -> int:
         log.write("open_failed")
         return 3
     log.write("opened", **_reconstructed(window))
+    log.write("opened_database", **_database_facts(window))
 
     scan = window._scan_page()
     resolve = window._resolve_page()
