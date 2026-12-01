@@ -12,7 +12,7 @@ produced them, because that is how the work was sequenced and how
 
 ## [Unreleased]
 
-## [0.1.1-alpha.1] - Unreleased
+## [0.1.1-alpha.1] - 2026-12-02
 
 Alpha prerelease for the next real examination: **exam-day evidence
 collection**, so the exam computer's record of the day can be taken to the
