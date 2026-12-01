@@ -156,7 +156,7 @@ also the window's title bar:
 |---|---|
 | Release channel | **Alpha** — for evaluation and testing |
 | Platform | Windows 10 1809 or newer, 64-bit |
-| Installer | Unsigned (Jsign signing pipeline ready, no certificate); SmartScreen will warn; antivirus false positives reported (AVG) |
+| Installer | Unsigned (signing deferred); SmartScreen will warn; antivirus may flag it (AVG reported) |
 | Real-data qualification | **Incomplete** |
 
 The release channel is derived from the version string, so a build cannot
@@ -175,6 +175,17 @@ built:
 ```powershell
 certutil -hashfile OMRFlow-0.1.0-alpha.2-Setup-x64.exe SHA256
 ```
+
+> ⚠️ **Your antivirus may flag the installer.** OMRFlow's installer is
+> **not code-signed**: it has no certificate from a public certificate
+> authority, so Windows SmartScreen reports an unknown publisher and some
+> antivirus products (AVG has been reported) may warn about it or quarantine
+> it. This is a false positive caused by the missing signature and the lack of
+> download reputation, not by anything the program does. Before running it,
+> check the SHA-256 checksum above; if your antivirus still blocks it, report
+> it to the vendor as a false positive or run OMRFlow
+> [from source](docs/DEVELOPMENT_GUIDE.md). Code signing is planned but not
+> scheduled.
 
 Full instructions, including the SmartScreen warning and where your data
 lives: **[Installation](docs/wiki/Installation.md)**.

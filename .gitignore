@@ -107,3 +107,11 @@ desktop.ini
 # Reproducible from the dataset plus the engine, and the interesting one is
 # always the *latest*, which is not a thing to keep in version control.
 benchmark_report/
+
+# Cloudflare Wrangler: local cache, account data and secrets - never committed
+.wrangler/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+site-dist/
