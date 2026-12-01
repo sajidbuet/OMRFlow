@@ -12,10 +12,64 @@ produced them, because that is how the work was sequenced and how
 
 ## [Unreleased]
 
-Development of the **`0.1.1-alpha.0`** line has begun: `__version__` is now
-`0.1.1-alpha.0` in source builds. Nothing on this line has been released or
-tagged; the last release is `v0.1.0-alpha.2`. The plan is
+## [0.1.1-alpha.0] - 2026-12-01
+
+Alpha prerelease. The plan was
 [`development/releases/0.1.1-alpha.0/ROADMAP.md`](development/releases/0.1.1-alpha.0/ROADMAP.md).
+Released on the owner's decision with two §8 gates **waived, not passed**
+([decision record](development/releases/0.1.1-alpha.0/RELEASE_DECISION.md)):
+the real SMB qualification (gate 3 — network-share intake is **unqualified and
+unsupported** in this release) and the person-only release-checklist items
+(gate 9 — clean-machine test, accessibility pass and final-installer round trip
+not performed). Operator evidence is an owner-reported run of `main` on sample
+sheets ("worked okay with minor edits"), with no counts recorded.
+
+### Known Limitations (`0.1.1-alpha.0`)
+
+- Real scanning-room qualification not performed; scan-quality decision
+  defaults unvalidated.
+- SMB / network-share intake unqualified and unsupported (gate 3 waived).
+- No fresh 100,000-sheet run on the session architecture (required before
+  Beta).
+- The installer is **unsigned** (no certificate yet); SmartScreen warns, and
+  antivirus products have flagged earlier installers (AVG reported). See the
+  build hardening below.
+- Clean-machine test not repeated for this build; power loss untested; F8
+  prerelease version ordering open (pre-Beta).
+
+### Added (`0.1.1-alpha.0` release pipeline)
+
+- **Antivirus hardening of the Windows build.** The release workflow compiles
+  PyInstaller's bootloader from source (`scripts/release/Install-PyInstallerFromSource.ps1`)
+  and fails unless the result differs from the prebuilt bootloader shared by
+  every PyInstaller program; the installer carries complete version metadata
+  (company, description, copyright, product).
+- **Authenticode signing with Jsign** (open source, Apache-2.0;
+  `scripts/release/Install-Jsign.ps1` pins 7.6 by SHA-256,
+  `scripts/release/Invoke-CodeSigning.ps1`). When the repository secrets
+  `OMRFLOW_SIGN_PFX_BASE64` / `OMRFLOW_SIGN_PFX_PASSWORD` exist, the workflow
+  signs `OMRFlow.exe`, the setup program and its uninstaller, RFC 3161
+  timestamped. Without them the build is unsigned and says so.
+- `workflow_dispatch` dry run of the release workflow: every gate, the
+  bootloader build, signing (optionally with a throwaway self-signed
+  certificate) and the installer, **never publishing**.
+- The release-gate evaluator accepts `WAIVED` only with an owner waiver citing
+  a committed decision record, and reports the verdict as
+  *READY FOR OWNER RELEASE APPROVAL — WITH OWNER WAIVERS*.
+
+### Changed (Reports, 2026-11-29)
+
+- Report file names carry the local date and time; regenerating asks
+  Replace / Keep both / Cancel; the status line names each file written; a
+  preview opens a draft from `%TEMP%\OMRFlow-previews` instead of adding to
+  exports; *Generate PDF* checks for LibreOffice first.
+- New workbook sheets: *Question Statistics* and *Mark Distribution*
+  (frequency table and native Excel histogram).
+
+### Fixed (Reports, 2026-11-29)
+
+- `RANK.EQ` is stored as `_xlfn.RANK.EQ`; the bare name evaluated to `#NAME?`
+  in Excel.
 
 ### Changed (`0.1.1` line)
 

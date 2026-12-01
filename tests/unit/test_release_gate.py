@@ -77,6 +77,45 @@ def test_a_missing_gate_is_refused(tmp_path):
         release_gate.load(path)
 
 
+_WAIVER = {"by": "the owner", "date": "2026-12-01", "reason": "no second machine",
+           "decision": "README.md"}
+
+
+def test_a_recorded_waiver_releases_with_the_waiver_stated(tmp_path):
+    _data, gates = release_gate.load(
+        _matrix(tmp_path, g3={"status": "WAIVED", "waiver": _WAIVER}))
+    decided, blockers = release_gate.verdict(gates)
+    assert decided == release_gate.READY_WITH_WAIVERS
+    assert blockers == []
+    assert [gate.gate for gate in release_gate.waived(gates)] == ["3"]
+    text = release_gate.render_markdown(*release_gate.load(
+        _matrix(tmp_path, g3={"status": "WAIVED", "waiver": _WAIVER})))
+    assert "Waived by the owner" in text and "no second machine" in text
+
+
+@pytest.mark.parametrize("waiver", [
+    None,
+    {key: value for key, value in _WAIVER.items() if key != "reason"},
+    {**_WAIVER, "decision": "no/such/decision.md"},
+])
+def test_a_waiver_without_a_complete_committed_record_is_refused(tmp_path, waiver):
+    change: dict[str, object] = {"status": "WAIVED"}
+    if waiver is not None:
+        change["waiver"] = waiver
+    with pytest.raises(release_gate.MatrixError):
+        release_gate.load(_matrix(tmp_path, g3=change))
+
+
+def test_a_waiver_on_a_gate_that_is_not_waived_is_refused(tmp_path):
+    with pytest.raises(release_gate.MatrixError, match="not WAIVED"):
+        release_gate.load(_matrix(tmp_path, g3={"status": "NOT PERFORMED", "waiver": _WAIVER}))
+
+
+def test_a_waived_gate_still_exits_zero(tmp_path):
+    path = _matrix(tmp_path, g3={"status": "WAIVED", "waiver": _WAIVER})
+    assert release_gate.main(["--matrix", str(path)]) == 0
+
+
 def test_the_committed_matrix_is_valid_and_its_verdict_is_computed():
     if not release_gate.MATRIX.is_file():
         pytest.skip("the committed matrix is written at the end of revised phase 10")
@@ -84,7 +123,12 @@ def test_the_committed_matrix_is_valid_and_its_verdict_is_computed():
     decided, blockers = release_gate.verdict(gates)
     text = release_gate.render_markdown(data, gates)
     assert decided in text
-    assert decided == (release_gate.READY if not blockers else release_gate.NOT_READY)
+    if blockers:
+        assert decided == release_gate.NOT_READY
+    elif release_gate.waived(gates):
+        assert decided == release_gate.READY_WITH_WAIVERS
+    else:
+        assert decided == release_gate.READY
 
 
 def test_the_command_line_exit_codes(tmp_path):

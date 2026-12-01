@@ -40,7 +40,29 @@ Update this file at the end of every phase.
   committed as it is made. Duplicate and blank codes are refused with a message
   naming the conflict; an existing set is never overwritten.
 
-### SMB / installed build / Alpha release gate (`0.1.1` revised phase 10 / roadmap G second part, 2026-10-07 — merged to `main` as `da05d99`; no migration, schema 17; **release gate not met: real SMB not performed**)
+### `0.1.1-alpha.0` release decision and antivirus hardening (2026-12-01)
+
+- **Decision:** the owner waived gate 3 (real SMB) and gate 9's person-only
+  checklist items and decided to release `0.1.1-alpha.0` from `main`
+  (`development/releases/0.1.1-alpha.0/RELEASE_DECISION.md`). The gate
+  evaluator gained a `WAIVED` status that requires a committed decision
+  record; verdict *READY FOR OWNER RELEASE APPROVAL — WITH OWNER WAIVERS*.
+  Waived, not passed: network-share intake is unsupported in this release.
+- **Operator evidence:** owner-reported run of `main` on sample sheets,
+  "worked okay with minor edits"; no counts, logs or exports recorded.
+- **Build hardening (AVG flagged an earlier installer; detection name not
+  known):** the release workflow compiles PyInstaller's bootloader from source
+  and fails if it equals the prebuilt one; Jsign 7.6 (pinned by SHA-256)
+  signs `OMRFlow.exe`, the setup program and the uninstaller when the
+  `OMRFLOW_SIGN_PFX_*` secrets exist (none yet - releases stay unsigned);
+  complete installer metadata; a `workflow_dispatch` dry run that never
+  publishes. Locally verified with a self-signed test certificate: all three
+  files signed and RFC 3161 timestamped, packaged smoke 16/16, release
+  verification 14/14. The bootloader compile is verified only in CI (no C
+  compiler on the development machine). Whether AVG still flags the new
+  installer is **unknown** until it is scanned.
+
+### SMB / installed build / Alpha release gate (`0.1.1` revised phase 10 / roadmap G second part, 2026-10-07 — merged to `main` as `da05d99`; no migration, schema 17; release gate not met at the time: real SMB not performed - waived 2026-12-01, above)
 
 - **What exists:** `OMRFlow.exe --intake-qualification-coordinator` (hidden;
   the packaged executable runs the intake-qualification coordinator, so the

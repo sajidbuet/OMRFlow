@@ -156,7 +156,7 @@ also the window's title bar:
 |---|---|
 | Release channel | **Alpha** — for evaluation and testing |
 | Platform | Windows 10 1809 or newer, 64-bit |
-| Installer | Unsigned; SmartScreen will warn |
+| Installer | Unsigned (Jsign signing pipeline ready, no certificate); SmartScreen will warn; antivirus false positives reported (AVG) |
 | Real-data qualification | **Incomplete** |
 
 The release channel is derived from the version string, so a build cannot
@@ -304,9 +304,12 @@ ten revised phases.
   and every packaging and installer check. **Real SMB network-share
   qualification: not performed** - it needs a second Windows machine; the
   tooling and procedure are ready
-  ([SMB qualification](docs/release/SMB_QUALIFICATION.md)). **The
-  `0.1.1-alpha.0` release gate is therefore not met; nothing is tagged or
-  released.** Evidence:
+  ([SMB qualification](docs/release/SMB_QUALIFICATION.md)). **On 2026-12-01 the
+  owner waived the SMB gate and the person-only checklist items and decided
+  to release `0.1.1-alpha.0`** (waived, not passed; network-share intake is
+  unsupported in this release -
+  [decision record](development/releases/0.1.1-alpha.0/RELEASE_DECISION.md)).
+  Evidence:
   [docs/release/validation/0.1.1-alpha.0-installed/](docs/release/validation/0.1.1-alpha.0-installed/README.md).
 
 | `0.1.1` revised phase | Implemented | Automated tests | Synthetically validated | Real-scan validated | Network-share validated | Production qualified |
@@ -329,13 +332,13 @@ ten revised phases.
 | Implemented | ✅ tooling, merged into `main` as `da05d99`: the packaged coordinator entry, SMB qualification, installed-build checks, the release-gate evaluator; no product semantics changed; no migration (schema 17) |
 | Automated tests | ✅ passing (see *Testing status*) |
 | Synthetic source-build qualification | ✅ carried forward from phase 9 (`QUALIFIED`, `542b2af`); not re-run - phase 10 changed no correctness-critical production code |
-| SMB qualification | ❌ **not performed** - one machine only; prepared, and a local rehearsal of the procedure (never SMB evidence) passed |
+| SMB qualification | ❌ **not performed** - one machine only; prepared, and a local rehearsal of the procedure (never SMB evidence) passed. **Waived by the owner** for `0.1.1-alpha.0` (2026-12-01) |
 | Installed-build qualification | ✅ live intake inside the installed executable (16/16 assertions, crash cases 1–15, endurance A–E at small scale), S1/S2/S3/R1 in the installed GUI, packaging smoke, installer round trip, sanitised launch; 🟠 clean machine (Windows Sandbox) not repeated for this build; 🟠 no person operated the installed GUI |
 | Upgrade qualification | ✅ on the installed build: in place over installed `v0.1.0-alpha.2`; a `v0.1.0-alpha.2` project (schema 9) and the schema-12 fixtures migrated with every stored value kept; forward-only consequence documented |
 | Real-scanner qualification | ⚪ not performed (not required for `0.1.1-alpha.0`) |
 | Power-loss qualification | ⚪ not performed |
 | Production qualification | ❌ not qualified |
-| Released | ❌ no - not tagged, not published; release gate not met (SMB) |
+| Released | 🟠 owner release decision 2026-12-01 (gates 3 and 9 waived; verdict *ready with owner waivers*); tag `v0.1.1-alpha.0` from `main`, published as a GitHub pre-release by the release workflow |
 
 **Phase 8 (operational GUI), evidence track by track:**
 

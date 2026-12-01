@@ -2,8 +2,8 @@
  "version": "0.1.1-alpha.0",
  "candidate_commit": "73e364b",
  "branch": "feat/0.1.1-phase10-release-gate",
- "recorded": "2026-10-07 (revised phase 10)",
- "statuses": "PASS / FAIL / NOT PERFORMED - the verdict is computed by tools/release_validation/release_gate.py",
+ "recorded": "2026-10-07 (revised phase 10); gates 3 and 9 waived by the owner 2026-12-01",
+ "statuses": "PASS / FAIL / NOT PERFORMED / WAIVED - the verdict is computed by tools/release_validation/release_gate.py; WAIVED is the owner's recorded decision, not a pass",
  "gates": [
   {
    "gate": "1",
@@ -38,11 +38,18 @@
    "gate": "3",
    "title": "Section 6 SMB qualification passed and recorded",
    "required": true,
-   "status": "NOT PERFORMED",
+   "status": "WAIVED",
    "evidence": [
-    "docs/release/SMB_QUALIFICATION.md"
+    "docs/release/SMB_QUALIFICATION.md",
+    "development/releases/0.1.1-alpha.0/RELEASE_DECISION.md"
    ],
-   "note": "Real infrastructure required: one laptop, no second Windows machine, no share. Tooling, writer script and procedure ready; a local rehearsal (never SMB evidence) passed every assertion that can run on one machine."
+   "note": "NOT PERFORMED (one laptop, no second Windows machine, no share); a local rehearsal (never SMB evidence) passed. Dropped from the 0.1.1-alpha.0 gate by the owner: network-share intake is unqualified and unsupported in this release; moves to a later Alpha / pre-Beta gate.",
+   "waiver": {
+    "by": "Project owner (Dr. Sajid Muhaimin Choudhury)",
+    "date": "2026-12-01",
+    "reason": "No second Windows machine or share available; owner chose to release 0.1.1-alpha.0 with SMB stated as unqualified and unsupported.",
+    "decision": "development/releases/0.1.1-alpha.0/RELEASE_DECISION.md#1-what-is-waived"
+   }
   },
   {
    "gate": "4",
@@ -125,11 +132,18 @@
    "gate": "9",
    "title": "RELEASE_CHECKLIST.md followed; published as a pre-release only on the owner's instruction",
    "required": true,
-   "status": "NOT PERFORMED",
+   "status": "WAIVED",
    "evidence": [
-    "docs/release/RELEASE_CHECKLIST.md"
+    "docs/release/RELEASE_CHECKLIST.md",
+    "development/releases/0.1.1-alpha.0/RELEASE_DECISION.md"
    ],
-   "note": "Worked through for the candidate: clean-machine (no Windows Sandbox) and person-only checks not performed; release.ps1 refuses the already-set version 0.1.1-alpha.0; publication is the owner's and blocked by gate 3."
+   "note": "Owner instruction to publish given 2026-12-01. Not performed for this build: clean-machine (Windows Sandbox) test, accessibility pass, final-installer round trip. Done: local packaged smoke 16/16 and release verification 14/14 on 2026-12-01 (test-signed local build); owner-reported operator run on sample sheets (RELEASE_DECISION.md section 2). release.ps1 refuses the already-set version, so the tag is made by hand per the checklist.",
+   "waiver": {
+    "by": "Project owner (Dr. Sajid Muhaimin Choudhury)",
+    "date": "2026-12-01",
+    "reason": "Owner instructed release; remaining person-only checklist items listed as not performed in the release notes.",
+    "decision": "development/releases/0.1.1-alpha.0/RELEASE_DECISION.md#1-what-is-waived"
+   }
   },
   {
    "gate": "x-scanning-room",
@@ -191,5 +205,6 @@
    "evidence": [],
    "note": ""
   }
- ]
+ ],
+ "release_commit_note": "Installed-build evidence is from candidate 73e364b; the tagged commit is newer - see development/releases/0.1.1-alpha.0/RELEASE_DECISION.md section 3."
 }

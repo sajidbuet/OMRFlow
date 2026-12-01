@@ -1,12 +1,3 @@
-<!--
-DRAFT, prepared by revised phase 10 (2026-10-07). NOT RELEASED, NOT TAGGED.
-Publishing is the owner's decision. Before publishing: every "NOT PERFORMED"
-gate that ACCEPTANCE_CRITERIA.md section 8 requires must have passed - at the
-time of writing the real SMB qualification has not - and the Validation
-Status table must be re-checked against what was actually run for the build
-being published. Delete this comment when publishing.
--->
-
 # OMRFlow 0.1.1-alpha.0
 
 **Release status: Alpha**
@@ -27,8 +18,16 @@ reports, crash-safe scanning and review, and case-insensitive set identity.
 - **The scan-quality decision defaults are unvalidated** - when OMRFlow
   *suggests* a rescan it uses an uncalibrated default policy; nothing is ever
   rejected without a named operator's confirmation.
-- **Genuine network-share (SMB) intake has not been qualified.** <!-- If the
-  SMB qualification has passed, replace this bullet with its result and link. -->
+- **Genuine network-share (SMB) intake has not been qualified, and is not
+  supported in this release.** The release gate's SMB requirement was
+  **waived by the owner**, not passed
+  ([decision record](https://github.com/sajidbuet/OMRFlow/blob/main/development/releases/0.1.1-alpha.0/RELEASE_DECISION.md)).
+  Keep projects and scanner folders on a local disk.
+- **Release-checklist items not performed for this build:** the clean-machine
+  (Windows Sandbox) test, the accessibility pass, and an install → launch →
+  uninstall round trip of the final installer (also waived by the owner).
+  Operator evidence is the owner's report that `main` worked on sample sheets
+  with minor edits; no counts were recorded.
 - **A fresh 100,000-sheet qualification on the new session architecture has
   not been run.** It is required before the first Beta, not for this Alpha;
   the 10,189-file intake campaign below is not a substitute for it.
@@ -57,8 +56,13 @@ Download `OMRFlow-0.1.1-alpha.0-Setup-x64.exe` below and run it.
 Windows 10 1809 (build 17763) or newer, 64-bit. No Python required. Built and
 tested on Windows 11 only.
 
-> The installer is **unsigned**, so Windows SmartScreen will warn that the
-> publisher is unknown. Click *More info* → *Run anyway*, after verifying the
+> The installer is **unsigned** (no code-signing certificate yet), so Windows
+> SmartScreen will warn that the publisher is unknown, and some antivirus
+> products (AVG was reported) have flagged earlier OMRFlow installers. This
+> build's executable uses a bootloader compiled for OMRFlow rather than
+> PyInstaller's widely shared prebuilt one, which removes one common cause;
+> it is not a guarantee. If your antivirus flags it, verify the checksum and
+> report a false positive to the vendor. Click *More info* → *Run anyway*, after verifying the
 > checksum below. See
 > [Installation](https://github.com/sajidbuet/OMRFlow/blob/main/docs/wiki/Installation.md).
 

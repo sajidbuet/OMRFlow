@@ -41,7 +41,7 @@ track; none of them follows from another.
 
 | | Track | Status |
 |---|---|---|
-| 🟠 | **Genuine SMB / network-share intake** | **Not performed** - needs two Windows machines; prepared ([procedure](https://github.com/sajidbuet/OMRFlow/blob/main/docs/release/SMB_QUALIFICATION.md)). **Required for this Alpha: it is not releasable until this passes** |
+| 🟠 | **Genuine SMB / network-share intake** | **Not performed** - needs two Windows machines; prepared ([procedure](https://github.com/sajidbuet/OMRFlow/blob/main/docs/release/SMB_QUALIFICATION.md)). **Waived by the owner for `0.1.1-alpha.0`** ([decision](https://github.com/sajidbuet/OMRFlow/blob/main/development/releases/0.1.1-alpha.0/RELEASE_DECISION.md)): network-share intake is **unsupported** in this release; required before the first Beta |
 | 🟠 | Real scanning-room qualification (real scanners, operators, paper) | Not performed; not required for this Alpha |
 | 🟠 | Scan-quality decision defaults (when a rescan is suggested) | **Unvalidated** against real scanner or paper evidence |
 | 🟠 | A fresh 100,000-sheet run on the new session architecture | Not performed; required before the first Beta, not for this Alpha. The Phase 9 10,189-file campaign is not a substitute |
@@ -161,7 +161,7 @@ track; none of them follows from another.
 | 🟠 | **Clean-machine installation verified for `0.1.0-alpha.1`, not re-run for `0.1.0-alpha.2`.** On a pristine Windows 11 image with no Python, Qt or build tools: checksum verified there, per-user install with no elevation, first launch with no missing DLL or Qt plugin, clean exit, uninstall with user data intact, and reinstall — 56 checks, none failed. That record describes the previous build. [Full record](https://github.com/sajidbuet/OMRFlow/blob/main/docs/release/validation/0.1.0-alpha.1-clean-machine.md) |
 | 🟡 | **The installed build's recognition, reporting and worker pool are exercised headlessly, not by a person.** Revised phase 10 ran the continuous engine, the frozen recognition workers, attendance, scoring and report generation inside the installed `0.1.1-alpha.0` candidate (real kills, results compared with an independent reference), and walked the installed GUI's nine stages through UI Automation on upgraded projects. **Nobody has driven the installed GUI through *Create Project* → recognition → a generated report by hand**, and the clean-machine (Windows Sandbox) run was not repeated for this build - Sandbox is not available on the build machine. The steps are in [the procedure](https://github.com/sajidbuet/OMRFlow/blob/main/docs/release/CLEAN_MACHINE_TEST.md) |
 | 🟠 | **Windows 10 has not been tested.** Built and tested on Windows 11; Windows 10 1809 is the floor the bundled runtime supports |
-| ⚪ | **The installer is unsigned**, so SmartScreen warns. Signing is a Phase 11C item |
+| ⚪ | **The installer is unsigned** (no certificate yet), so SmartScreen warns, and antivirus products have flagged earlier installers (AVG reported). From `0.1.1-alpha.0` the release build compiles its own PyInstaller bootloader and the workflow signs with Jsign as soon as a certificate is configured - see [Installation](Installation.md) |
 | ⚪ | Windows only. No macOS or Linux package |
 | ⚪ | 64-bit only |
 
