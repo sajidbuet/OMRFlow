@@ -396,8 +396,10 @@ def build_summary(snapshot: Path, project_root: Path) -> str:
         )
         lines += ["## Operator actions (audit ledger)", ""]
         lines += _table(
-            _query(connection, "SELECT coalesce(nullif(reviewer, ''), '(system)') || ': ' || action, count(*) "
-                   "FROM audit_event GROUP BY reviewer, action ORDER BY count(*) DESC"),
+            _query(connection,
+                   "SELECT coalesce(nullif(reviewer, ''), '(system)') || ': ' || action, "
+                   "count(*) FROM audit_event GROUP BY reviewer, action "
+                   "ORDER BY count(*) DESC"),
             ("Operator: action", "Events"),
         )
     finally:
