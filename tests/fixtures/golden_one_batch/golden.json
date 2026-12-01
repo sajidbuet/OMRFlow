@@ -583,21 +583,21 @@
      "100001",
      "CANDIDATE 100001",
      "5",
-     "=IF(OR(UPPER(TRIM(D4))=\"ABSENT\",UPPER(TRIM(D4))=\"ABS\"),\"---\",IF(ISNUMBER(D4),RANK.EQ(D4,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D4))=\"ABSENT\",UPPER(TRIM(D4))=\"ABS\"),\"---\",IF(ISNUMBER(D4),_xlfn.RANK.EQ(D4,$D$4:$D$11,0),\"\"))"
     ],
     [
      "2",
      "100002",
      "CANDIDATE 100002",
      "8",
-     "=IF(OR(UPPER(TRIM(D5))=\"ABSENT\",UPPER(TRIM(D5))=\"ABS\"),\"---\",IF(ISNUMBER(D5),RANK.EQ(D5,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D5))=\"ABSENT\",UPPER(TRIM(D5))=\"ABS\"),\"---\",IF(ISNUMBER(D5),_xlfn.RANK.EQ(D5,$D$4:$D$11,0),\"\"))"
     ],
     [
      "3",
      "100003",
      "CANDIDATE 100003",
      "11",
-     "=IF(OR(UPPER(TRIM(D6))=\"ABSENT\",UPPER(TRIM(D6))=\"ABS\"),\"---\",IF(ISNUMBER(D6),RANK.EQ(D6,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D6))=\"ABSENT\",UPPER(TRIM(D6))=\"ABS\"),\"---\",IF(ISNUMBER(D6),_xlfn.RANK.EQ(D6,$D$4:$D$11,0),\"\"))"
     ],
     [
      "4",
@@ -611,28 +611,28 @@
      "100005",
      "CANDIDATE 100005",
      "17",
-     "=IF(OR(UPPER(TRIM(D8))=\"ABSENT\",UPPER(TRIM(D8))=\"ABS\"),\"---\",IF(ISNUMBER(D8),RANK.EQ(D8,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D8))=\"ABSENT\",UPPER(TRIM(D8))=\"ABS\"),\"---\",IF(ISNUMBER(D8),_xlfn.RANK.EQ(D8,$D$4:$D$11,0),\"\"))"
     ],
     [
      "6",
      "100006",
      "CANDIDATE 100006",
      "20",
-     "=IF(OR(UPPER(TRIM(D9))=\"ABSENT\",UPPER(TRIM(D9))=\"ABS\"),\"---\",IF(ISNUMBER(D9),RANK.EQ(D9,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D9))=\"ABSENT\",UPPER(TRIM(D9))=\"ABS\"),\"---\",IF(ISNUMBER(D9),_xlfn.RANK.EQ(D9,$D$4:$D$11,0),\"\"))"
     ],
     [
      "7",
      "100007",
      "CANDIDATE 100007",
      "6",
-     "=IF(OR(UPPER(TRIM(D10))=\"ABSENT\",UPPER(TRIM(D10))=\"ABS\"),\"---\",IF(ISNUMBER(D10),RANK.EQ(D10,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D10))=\"ABSENT\",UPPER(TRIM(D10))=\"ABS\"),\"---\",IF(ISNUMBER(D10),_xlfn.RANK.EQ(D10,$D$4:$D$11,0),\"\"))"
     ],
     [
      "8",
      "100008",
      "CANDIDATE 100008",
      "9",
-     "=IF(OR(UPPER(TRIM(D11))=\"ABSENT\",UPPER(TRIM(D11))=\"ABS\"),\"---\",IF(ISNUMBER(D11),RANK.EQ(D11,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D11))=\"ABSENT\",UPPER(TRIM(D11))=\"ABS\"),\"---\",IF(ISNUMBER(D11),_xlfn.RANK.EQ(D11,$D$4:$D$11,0),\"\"))"
     ]
    ],
    "meritwise": [
@@ -662,49 +662,49 @@
      "100006",
      "CANDIDATE 100006",
      "20",
-     "=IF(OR(UPPER(TRIM(D4))=\"ABSENT\",UPPER(TRIM(D4))=\"ABS\"),\"---\",IF(ISNUMBER(D4),RANK.EQ(D4,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D4))=\"ABSENT\",UPPER(TRIM(D4))=\"ABS\"),\"---\",IF(ISNUMBER(D4),_xlfn.RANK.EQ(D4,$D$4:$D$10,0),\"\"))"
     ],
     [
      "2",
      "100005",
      "CANDIDATE 100005",
      "17",
-     "=IF(OR(UPPER(TRIM(D5))=\"ABSENT\",UPPER(TRIM(D5))=\"ABS\"),\"---\",IF(ISNUMBER(D5),RANK.EQ(D5,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D5))=\"ABSENT\",UPPER(TRIM(D5))=\"ABS\"),\"---\",IF(ISNUMBER(D5),_xlfn.RANK.EQ(D5,$D$4:$D$10,0),\"\"))"
     ],
     [
      "3",
      "100003",
      "CANDIDATE 100003",
      "11",
-     "=IF(OR(UPPER(TRIM(D6))=\"ABSENT\",UPPER(TRIM(D6))=\"ABS\"),\"---\",IF(ISNUMBER(D6),RANK.EQ(D6,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D6))=\"ABSENT\",UPPER(TRIM(D6))=\"ABS\"),\"---\",IF(ISNUMBER(D6),_xlfn.RANK.EQ(D6,$D$4:$D$10,0),\"\"))"
     ],
     [
      "4",
      "100008",
      "CANDIDATE 100008",
      "9",
-     "=IF(OR(UPPER(TRIM(D7))=\"ABSENT\",UPPER(TRIM(D7))=\"ABS\"),\"---\",IF(ISNUMBER(D7),RANK.EQ(D7,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D7))=\"ABSENT\",UPPER(TRIM(D7))=\"ABS\"),\"---\",IF(ISNUMBER(D7),_xlfn.RANK.EQ(D7,$D$4:$D$10,0),\"\"))"
     ],
     [
      "5",
      "100002",
      "CANDIDATE 100002",
      "8",
-     "=IF(OR(UPPER(TRIM(D8))=\"ABSENT\",UPPER(TRIM(D8))=\"ABS\"),\"---\",IF(ISNUMBER(D8),RANK.EQ(D8,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D8))=\"ABSENT\",UPPER(TRIM(D8))=\"ABS\"),\"---\",IF(ISNUMBER(D8),_xlfn.RANK.EQ(D8,$D$4:$D$10,0),\"\"))"
     ],
     [
      "6",
      "100007",
      "CANDIDATE 100007",
      "6",
-     "=IF(OR(UPPER(TRIM(D9))=\"ABSENT\",UPPER(TRIM(D9))=\"ABS\"),\"---\",IF(ISNUMBER(D9),RANK.EQ(D9,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D9))=\"ABSENT\",UPPER(TRIM(D9))=\"ABS\"),\"---\",IF(ISNUMBER(D9),_xlfn.RANK.EQ(D9,$D$4:$D$10,0),\"\"))"
     ],
     [
      "7",
      "100001",
      "CANDIDATE 100001",
      "5",
-     "=IF(OR(UPPER(TRIM(D10))=\"ABSENT\",UPPER(TRIM(D10))=\"ABS\"),\"---\",IF(ISNUMBER(D10),RANK.EQ(D10,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D10))=\"ABSENT\",UPPER(TRIM(D10))=\"ABS\"),\"---\",IF(ISNUMBER(D10),_xlfn.RANK.EQ(D10,$D$4:$D$10,0),\"\"))"
     ],
     [
      null,
@@ -870,49 +870,49 @@
      "200001",
      "CANDIDATE 200001",
      "6",
-     "=IF(OR(UPPER(TRIM(D4))=\"ABSENT\",UPPER(TRIM(D4))=\"ABS\"),\"---\",IF(ISNUMBER(D4),RANK.EQ(D4,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D4))=\"ABSENT\",UPPER(TRIM(D4))=\"ABS\"),\"---\",IF(ISNUMBER(D4),_xlfn.RANK.EQ(D4,$D$4:$D$11,0),\"\"))"
     ],
     [
      "2",
      "200002",
      "CANDIDATE 200002",
      "9",
-     "=IF(OR(UPPER(TRIM(D5))=\"ABSENT\",UPPER(TRIM(D5))=\"ABS\"),\"---\",IF(ISNUMBER(D5),RANK.EQ(D5,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D5))=\"ABSENT\",UPPER(TRIM(D5))=\"ABS\"),\"---\",IF(ISNUMBER(D5),_xlfn.RANK.EQ(D5,$D$4:$D$11,0),\"\"))"
     ],
     [
      "3",
      "200003",
      "CANDIDATE 200003",
      "12",
-     "=IF(OR(UPPER(TRIM(D6))=\"ABSENT\",UPPER(TRIM(D6))=\"ABS\"),\"---\",IF(ISNUMBER(D6),RANK.EQ(D6,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D6))=\"ABSENT\",UPPER(TRIM(D6))=\"ABS\"),\"---\",IF(ISNUMBER(D6),_xlfn.RANK.EQ(D6,$D$4:$D$11,0),\"\"))"
     ],
     [
      "4",
      "200004",
      "CANDIDATE 200004",
      "15",
-     "=IF(OR(UPPER(TRIM(D7))=\"ABSENT\",UPPER(TRIM(D7))=\"ABS\"),\"---\",IF(ISNUMBER(D7),RANK.EQ(D7,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D7))=\"ABSENT\",UPPER(TRIM(D7))=\"ABS\"),\"---\",IF(ISNUMBER(D7),_xlfn.RANK.EQ(D7,$D$4:$D$11,0),\"\"))"
     ],
     [
      "5",
      "200005",
      "CANDIDATE 200005",
      "18",
-     "=IF(OR(UPPER(TRIM(D8))=\"ABSENT\",UPPER(TRIM(D8))=\"ABS\"),\"---\",IF(ISNUMBER(D8),RANK.EQ(D8,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D8))=\"ABSENT\",UPPER(TRIM(D8))=\"ABS\"),\"---\",IF(ISNUMBER(D8),_xlfn.RANK.EQ(D8,$D$4:$D$11,0),\"\"))"
     ],
     [
      "6",
      "200006",
      "CANDIDATE 200006",
      "4",
-     "=IF(OR(UPPER(TRIM(D9))=\"ABSENT\",UPPER(TRIM(D9))=\"ABS\"),\"---\",IF(ISNUMBER(D9),RANK.EQ(D9,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D9))=\"ABSENT\",UPPER(TRIM(D9))=\"ABS\"),\"---\",IF(ISNUMBER(D9),_xlfn.RANK.EQ(D9,$D$4:$D$11,0),\"\"))"
     ],
     [
      "7",
      "200007",
      "CANDIDATE 200007",
      "7",
-     "=IF(OR(UPPER(TRIM(D10))=\"ABSENT\",UPPER(TRIM(D10))=\"ABS\"),\"---\",IF(ISNUMBER(D10),RANK.EQ(D10,$D$4:$D$11,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D10))=\"ABSENT\",UPPER(TRIM(D10))=\"ABS\"),\"---\",IF(ISNUMBER(D10),_xlfn.RANK.EQ(D10,$D$4:$D$11,0),\"\"))"
     ],
     [
      "8",
@@ -949,49 +949,49 @@
      "200005",
      "CANDIDATE 200005",
      "18",
-     "=IF(OR(UPPER(TRIM(D4))=\"ABSENT\",UPPER(TRIM(D4))=\"ABS\"),\"---\",IF(ISNUMBER(D4),RANK.EQ(D4,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D4))=\"ABSENT\",UPPER(TRIM(D4))=\"ABS\"),\"---\",IF(ISNUMBER(D4),_xlfn.RANK.EQ(D4,$D$4:$D$10,0),\"\"))"
     ],
     [
      "2",
      "200004",
      "CANDIDATE 200004",
      "15",
-     "=IF(OR(UPPER(TRIM(D5))=\"ABSENT\",UPPER(TRIM(D5))=\"ABS\"),\"---\",IF(ISNUMBER(D5),RANK.EQ(D5,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D5))=\"ABSENT\",UPPER(TRIM(D5))=\"ABS\"),\"---\",IF(ISNUMBER(D5),_xlfn.RANK.EQ(D5,$D$4:$D$10,0),\"\"))"
     ],
     [
      "3",
      "200003",
      "CANDIDATE 200003",
      "12",
-     "=IF(OR(UPPER(TRIM(D6))=\"ABSENT\",UPPER(TRIM(D6))=\"ABS\"),\"---\",IF(ISNUMBER(D6),RANK.EQ(D6,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D6))=\"ABSENT\",UPPER(TRIM(D6))=\"ABS\"),\"---\",IF(ISNUMBER(D6),_xlfn.RANK.EQ(D6,$D$4:$D$10,0),\"\"))"
     ],
     [
      "4",
      "200002",
      "CANDIDATE 200002",
      "9",
-     "=IF(OR(UPPER(TRIM(D7))=\"ABSENT\",UPPER(TRIM(D7))=\"ABS\"),\"---\",IF(ISNUMBER(D7),RANK.EQ(D7,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D7))=\"ABSENT\",UPPER(TRIM(D7))=\"ABS\"),\"---\",IF(ISNUMBER(D7),_xlfn.RANK.EQ(D7,$D$4:$D$10,0),\"\"))"
     ],
     [
      "5",
      "200007",
      "CANDIDATE 200007",
      "7",
-     "=IF(OR(UPPER(TRIM(D8))=\"ABSENT\",UPPER(TRIM(D8))=\"ABS\"),\"---\",IF(ISNUMBER(D8),RANK.EQ(D8,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D8))=\"ABSENT\",UPPER(TRIM(D8))=\"ABS\"),\"---\",IF(ISNUMBER(D8),_xlfn.RANK.EQ(D8,$D$4:$D$10,0),\"\"))"
     ],
     [
      "6",
      "200001",
      "CANDIDATE 200001",
      "6",
-     "=IF(OR(UPPER(TRIM(D9))=\"ABSENT\",UPPER(TRIM(D9))=\"ABS\"),\"---\",IF(ISNUMBER(D9),RANK.EQ(D9,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D9))=\"ABSENT\",UPPER(TRIM(D9))=\"ABS\"),\"---\",IF(ISNUMBER(D9),_xlfn.RANK.EQ(D9,$D$4:$D$10,0),\"\"))"
     ],
     [
      "7",
      "200006",
      "CANDIDATE 200006",
      "4",
-     "=IF(OR(UPPER(TRIM(D10))=\"ABSENT\",UPPER(TRIM(D10))=\"ABS\"),\"---\",IF(ISNUMBER(D10),RANK.EQ(D10,$D$4:$D$10,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D10))=\"ABSENT\",UPPER(TRIM(D10))=\"ABS\"),\"---\",IF(ISNUMBER(D10),_xlfn.RANK.EQ(D10,$D$4:$D$10,0),\"\"))"
     ]
    ]
   },
@@ -1150,7 +1150,7 @@
      "300001",
      "CANDIDATE 300001",
      "7",
-     "=IF(OR(UPPER(TRIM(D4))=\"ABSENT\",UPPER(TRIM(D4))=\"ABS\"),\"---\",IF(ISNUMBER(D4),RANK.EQ(D4,$D$4:$D$9,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D4))=\"ABSENT\",UPPER(TRIM(D4))=\"ABS\"),\"---\",IF(ISNUMBER(D4),_xlfn.RANK.EQ(D4,$D$4:$D$9,0),\"\"))"
     ],
     [
      "2",
@@ -1164,28 +1164,28 @@
      "300003",
      "CANDIDATE 300003",
      "13",
-     "=IF(OR(UPPER(TRIM(D6))=\"ABSENT\",UPPER(TRIM(D6))=\"ABS\"),\"---\",IF(ISNUMBER(D6),RANK.EQ(D6,$D$4:$D$9,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D6))=\"ABSENT\",UPPER(TRIM(D6))=\"ABS\"),\"---\",IF(ISNUMBER(D6),_xlfn.RANK.EQ(D6,$D$4:$D$9,0),\"\"))"
     ],
     [
      "4",
      "300004",
      "CANDIDATE 300004",
      "16",
-     "=IF(OR(UPPER(TRIM(D7))=\"ABSENT\",UPPER(TRIM(D7))=\"ABS\"),\"---\",IF(ISNUMBER(D7),RANK.EQ(D7,$D$4:$D$9,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D7))=\"ABSENT\",UPPER(TRIM(D7))=\"ABS\"),\"---\",IF(ISNUMBER(D7),_xlfn.RANK.EQ(D7,$D$4:$D$9,0),\"\"))"
     ],
     [
      "5",
      "300005",
      "CANDIDATE 300005",
      "19",
-     "=IF(OR(UPPER(TRIM(D8))=\"ABSENT\",UPPER(TRIM(D8))=\"ABS\"),\"---\",IF(ISNUMBER(D8),RANK.EQ(D8,$D$4:$D$9,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D8))=\"ABSENT\",UPPER(TRIM(D8))=\"ABS\"),\"---\",IF(ISNUMBER(D8),_xlfn.RANK.EQ(D8,$D$4:$D$9,0),\"\"))"
     ],
     [
      "6",
      "300006",
      "CANDIDATE 300006",
      "5",
-     "=IF(OR(UPPER(TRIM(D9))=\"ABSENT\",UPPER(TRIM(D9))=\"ABS\"),\"---\",IF(ISNUMBER(D9),RANK.EQ(D9,$D$4:$D$9,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D9))=\"ABSENT\",UPPER(TRIM(D9))=\"ABS\"),\"---\",IF(ISNUMBER(D9),_xlfn.RANK.EQ(D9,$D$4:$D$9,0),\"\"))"
     ]
    ],
    "meritwise": [
@@ -1215,35 +1215,35 @@
      "300005",
      "CANDIDATE 300005",
      "19",
-     "=IF(OR(UPPER(TRIM(D4))=\"ABSENT\",UPPER(TRIM(D4))=\"ABS\"),\"---\",IF(ISNUMBER(D4),RANK.EQ(D4,$D$4:$D$8,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D4))=\"ABSENT\",UPPER(TRIM(D4))=\"ABS\"),\"---\",IF(ISNUMBER(D4),_xlfn.RANK.EQ(D4,$D$4:$D$8,0),\"\"))"
     ],
     [
      "2",
      "300004",
      "CANDIDATE 300004",
      "16",
-     "=IF(OR(UPPER(TRIM(D5))=\"ABSENT\",UPPER(TRIM(D5))=\"ABS\"),\"---\",IF(ISNUMBER(D5),RANK.EQ(D5,$D$4:$D$8,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D5))=\"ABSENT\",UPPER(TRIM(D5))=\"ABS\"),\"---\",IF(ISNUMBER(D5),_xlfn.RANK.EQ(D5,$D$4:$D$8,0),\"\"))"
     ],
     [
      "3",
      "300003",
      "CANDIDATE 300003",
      "13",
-     "=IF(OR(UPPER(TRIM(D6))=\"ABSENT\",UPPER(TRIM(D6))=\"ABS\"),\"---\",IF(ISNUMBER(D6),RANK.EQ(D6,$D$4:$D$8,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D6))=\"ABSENT\",UPPER(TRIM(D6))=\"ABS\"),\"---\",IF(ISNUMBER(D6),_xlfn.RANK.EQ(D6,$D$4:$D$8,0),\"\"))"
     ],
     [
      "4",
      "300001",
      "CANDIDATE 300001",
      "7",
-     "=IF(OR(UPPER(TRIM(D7))=\"ABSENT\",UPPER(TRIM(D7))=\"ABS\"),\"---\",IF(ISNUMBER(D7),RANK.EQ(D7,$D$4:$D$8,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D7))=\"ABSENT\",UPPER(TRIM(D7))=\"ABS\"),\"---\",IF(ISNUMBER(D7),_xlfn.RANK.EQ(D7,$D$4:$D$8,0),\"\"))"
     ],
     [
      "5",
      "300006",
      "CANDIDATE 300006",
      "5",
-     "=IF(OR(UPPER(TRIM(D8))=\"ABSENT\",UPPER(TRIM(D8))=\"ABS\"),\"---\",IF(ISNUMBER(D8),RANK.EQ(D8,$D$4:$D$8,0),\"\"))"
+     "=IF(OR(UPPER(TRIM(D8))=\"ABSENT\",UPPER(TRIM(D8))=\"ABS\"),\"---\",IF(ISNUMBER(D8),_xlfn.RANK.EQ(D8,$D$4:$D$8,0),\"\"))"
     ],
     [
      null,

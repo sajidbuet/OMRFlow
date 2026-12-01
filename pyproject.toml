@@ -31,7 +31,11 @@ classifiers = [
 # Runtime dependencies for the whole committed roadmap (see development/ROADMAP.md).
 # The phase that first *uses* each package is noted so that nothing looks accidental.
 dependencies = [
-    "PySide6>=6.7",        # Phase 0 - desktop GUI shell
+    # Phase 0 - desktop GUI shell. Below 6.12 for 0.1.1-alpha.0: every
+    # qualification ran on 6.11.2, and 6.12.0's Windows style lets the spin-box
+    # edit field overlap the arrow buttons (tests/gui/test_template_designer_
+    # live_editing.py fails on 6.12.0, passes on 6.11.2). Lift after review.
+    "PySide6>=6.7,<6.12",
     "SQLAlchemy>=2.0",     # Phase 0 - project database access
     "pydantic>=2.7",       # Phase 0 - configuration and template validation
     # opencv-python-headless (not opencv-python) is deliberate: the non-headless

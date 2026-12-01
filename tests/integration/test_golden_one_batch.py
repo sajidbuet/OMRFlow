@@ -11,6 +11,13 @@ values are compared, not the file bytes (a workbook embeds its own save time).
 
 Regenerate only on purpose, from a pre-phase-4 checkout:
 ``python tests/golden_one_batch.py --repo <checkout> tests/fixtures/golden_one_batch/golden.json``.
+
+One deliberate edit since capture (2026-12-01): the Reports fix of ``3b19b2f``
+stores ``RANK.EQ`` as ``_xlfn.RANK.EQ`` (the bare name evaluated to ``#NAME?``
+in Excel), so the 38 rank formulas in the fixture carry that prefix; every
+other value is as captured. Sheets added to the workbook after the capture
+(``Question Statistics``, ``Mark Distribution``, from ``3b19b2f``) are allowed
+but not compared - the fixture pins what existed before phase 4.
 """
 
 from __future__ import annotations
@@ -30,7 +37,9 @@ def test_a_one_batch_session_reproduces_the_pre_phase_4_values(tmp_path: Path) -
     assert actual["results"] == expected["results"]
     assert actual["workbooks"].keys() == expected["workbooks"].keys()
     for code, sheets in expected["workbooks"].items():
-        assert actual["workbooks"][code] == sheets, code
+        for name, rows in sheets.items():
+            assert name in actual["workbooks"][code], (code, name)
+            assert actual["workbooks"][code][name] == rows, (code, name)
     # The fixture is not vacuous: it holds every kind of row it was built for.
     statuses = {row["status"] for rows in expected["entries"].values() for row in rows}
     assert {"absent_confirmed", "present_without_script"} <= statuses
