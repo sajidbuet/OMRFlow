@@ -32,6 +32,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from omr_scanner.config.evidence import EvidenceSettings
 from omr_scanner.config.paths import app_config_file
 from omr_scanner.config.processing import ProcessingSettings
 from omr_scanner.errors import ConfigurationError
@@ -153,6 +154,9 @@ class AppConfig(BaseModel):
     )
     attendance_split_ratio: float | None = None
     ui_zoom_percent: int = DEFAULT_UI_ZOOM_PERCENT
+    evidence: EvidenceSettings = EvidenceSettings()
+    """Exam-day evidence collection. A file written before this
+    field existed loads with collection off, so no :data:`CONFIG_VERSION` bump."""
 
     @field_validator("ui_zoom_percent", mode="after")
     @classmethod
@@ -201,6 +205,10 @@ class AppConfig(BaseModel):
     def with_processing(self, processing: ProcessingSettings) -> AppConfig:
         """Return a copy carrying ``processing``; the receiver is unchanged."""
         return self.model_copy(update={"processing": processing})
+
+    def with_evidence(self, evidence: EvidenceSettings) -> AppConfig:
+        """Return a copy carrying ``evidence``; the receiver is unchanged."""
+        return self.model_copy(update={"evidence": evidence})
 
     def with_ribbon_density(self, level: int) -> AppConfig:
         """Return a copy remembering the ribbon density; the receiver is unchanged.

@@ -117,6 +117,7 @@ from omr_scanner.config import (
     ProcessingSettings,
     load_app_config,
     save_app_config,
+    user_log_dir,
 )
 from omr_scanner.config.app_config import DEFAULT_UI_ZOOM_PERCENT
 from omr_scanner.domain.scan_lifecycle import PurgeMode, PurgeOutcome, format_bytes
@@ -127,6 +128,8 @@ from omr_scanner.gui.attendance.page import AttendancePage
 from omr_scanner.gui.branding import application_icon
 from omr_scanner.gui.calibration.page import CalibrationPage
 from omr_scanner.gui.error_reporting import report_error
+from omr_scanner.gui.evidence_controller import EvidenceController
+from omr_scanner.gui.evidence_dialogs import EvidenceExportDialog, OperatorReportDialog
 from omr_scanner.gui.health_dialog import ProjectHealthDialog
 from omr_scanner.gui.icons import load_icon
 from omr_scanner.gui.pages import WORKFLOW_PAGES, PlaceholderPage, ProjectPage
@@ -293,6 +296,23 @@ class MainWindow(QMainWindow):
         self._build_central_widget()
         self._build_menus()
         self._build_status_bar()
+        # Exam-day evidence collection: before the first
+        # broadcast, which applies its settings.
+        self.evidence = EvidenceController(
+            operator=lambda: self._config.reviewer_name,
+            base_log_level=lambda: self._config.log_level_value(),
+            status_bar=self.statusBar(),
+            parent=self,
+        )
+        self.evidence.watch_actions(self.findChildren(QAction))
+        self.stack.currentChanged.connect(
+            lambda _index: self.evidence.stage_shown(self.current_page_key())
+        )
+        scan_page = self._scan_page()
+        if scan_page is not None:
+            scan_page.processing_changed.connect(self.evidence.run_changed)
+            scan_page.continuous_changed.connect(self.evidence.run_changed)
+            scan_page.batch_finished.connect(self.evidence.run_finished)
         self._broadcast_project_change()
         self._broadcast_config_change()
 
@@ -642,6 +662,28 @@ class MainWindow(QMainWindow):
         )
         self.diagnostic_bundle_action.triggered.connect(self._prompt_create_diagnostic_bundle)
         tools_menu.addAction(self.diagnostic_bundle_action)
+        tools_menu.addSeparator()
+
+        # Exam-day evidence.
+        self.operator_report_action = QAction("Operator &Report...", self)
+        self.operator_report_action.setObjectName("operatorReportAction")
+        self.operator_report_action.setEnabled(False)
+        self.operator_report_action.setStatusTip(
+            "Record how the session went - scanner, problems, hand checks - for the "
+            "development team"
+        )
+        self.operator_report_action.triggered.connect(self.show_operator_report)
+        tools_menu.addAction(self.operator_report_action)
+
+        self.export_evidence_action = QAction("Export &Evidence Package...", self)
+        self.export_evidence_action.setObjectName("exportEvidenceAction")
+        self.export_evidence_action.setEnabled(False)
+        self.export_evidence_action.setStatusTip(
+            "Copy the project, scans, logs and operator records into one package for the "
+            "development team - contains candidate data"
+        )
+        self.export_evidence_action.triggered.connect(self.show_export_evidence)
+        tools_menu.addAction(self.export_evidence_action)
         tools_menu.addSeparator()
 
         developer_menu = tools_menu.addMenu("&Developer / Testing")
@@ -1197,6 +1239,51 @@ class MainWindow(QMainWindow):
                 f"Diagnostic bundle saved to {destination}", STATUS_MESSAGE_MS
             )
 
+    def show_operator_report(self) -> None:
+        """Open the operator report form for the open project."""
+        if self._session is None:
+            return
+        dialog = OperatorReportDialog(
+            self._session.root,
+            operator=self._config.reviewer_name,
+            exam=self._session.exam_name,
+            parent=self,
+        )
+        if dialog.exec() == OperatorReportDialog.DialogCode.Accepted and dialog.saved_path:
+            self.evidence.activity.record("operator_report_saved", file=dialog.saved_path.name)
+            self.statusBar().showMessage("Operator report saved", STATUS_MESSAGE_MS)
+
+    def show_export_evidence(self) -> None:
+        """Open the evidence-package export dialog for the open project."""
+        if self._session is None:
+            return
+        if self.batch_is_running() or self.continuous_scan_is_running():
+            QMessageBox.information(
+                self,
+                "Export Evidence Package",
+                "Stop processing before exporting: the package should hold a finished "
+                "state, not one that is still changing.",
+            )
+            return
+        dialog = EvidenceExportDialog(
+            self._session.root,
+            project_name=self._session.name,
+            operator=self._config.reviewer_name,
+            settings=self._config.evidence.model_dump(mode="json"),
+            app_log_dir=user_log_dir(),
+            start_dir=self._config.default_projects_root or Path.home(),
+            on_report_requested=self.show_operator_report,
+            parent=self,
+        )
+        dialog.exec()
+        if dialog.result_path is not None:
+            self.evidence.activity.record(
+                "evidence_exported", files=dialog.result_files, zip=dialog.as_zip
+            )
+            self.statusBar().showMessage(
+                f"Evidence package saved to {dialog.result_path}", STATUS_MESSAGE_MS
+            )
+
     def show_settings(self) -> None:
         """Open the Settings dialog and apply whatever the user accepted.
 
@@ -1206,9 +1293,9 @@ class MainWindow(QMainWindow):
         dialog = SettingsDialog(self._config, self)
         if dialog.exec() == SettingsDialog.DialogCode.Accepted:
             self.apply_config(
-                self._config.with_processing(dialog.processing_settings()).with_reviewer_name(
-                    dialog.reviewer_name()
-                )
+                self._config.with_processing(dialog.processing_settings())
+                .with_reviewer_name(dialog.reviewer_name())
+                .with_evidence(dialog.evidence_settings())
             )
 
     def apply_processing_settings(self, processing: ProcessingSettings) -> None:
@@ -1866,9 +1953,9 @@ class MainWindow(QMainWindow):
     def _broadcast_config_change(self) -> None:
         """Push settings that pages act on down to the pages that act on them."""
         self._apply_interface_zoom()
+        self._apply_evidence()
         scan_page = self._scan_page()
         if scan_page is not None:
-            scan_page.set_processing_settings(self._config.processing)
             scan_page.set_reviewer(self._config.reviewer_name)
         resolve_page = self._resolve_page()
         if resolve_page is not None:
@@ -1890,6 +1977,28 @@ class MainWindow(QMainWindow):
         reports_page = self._reports_page()
         if reports_page is not None:
             reports_page.set_reviewer(self._config.reviewer_name)
+
+    def _apply_evidence(self) -> None:
+        """Apply evidence collection for the current settings and project.
+
+        Also hands the Scan stage its processing settings, because evidence
+        collection decides where (and for which sheets) recognition images go.
+        """
+        evidence = getattr(self, "evidence", None)
+        scan_page = self._scan_page()
+        if evidence is None:
+            if scan_page is not None:
+                scan_page.set_processing_settings(self._config.processing)
+            return
+        evidence.apply(
+            self._config.evidence, self._session.root if self._session is not None else None
+        )
+        if scan_page is not None:
+            scan_page.set_processing_settings(
+                evidence.effective_processing(self._config.processing)
+            )
+        if evidence.collecting:
+            evidence.stage_shown(self.current_page_key())
 
     # ------------------------------------------------------------------
     # Internal state propagation
@@ -2107,10 +2216,13 @@ class MainWindow(QMainWindow):
         """
         for page in self._pages.values():
             page.on_project_changed(self._session)
+        self._apply_evidence()
 
         has_project = self._session is not None
         self.close_project_action.setEnabled(has_project)
         self.project_health_action.setEnabled(has_project)
+        self.export_evidence_action.setEnabled(has_project)
+        self.operator_report_action.setEnabled(has_project)
         self.purge_rejects_action.setEnabled(
             has_project and self._session is not None and not self._session.read_only
         )
@@ -2405,6 +2517,7 @@ class MainWindow(QMainWindow):
             # the coordinator before the database closes; the scan session
             # stays open.
             page.shutdown_background_work()
+        self.evidence.shutdown()
 
         # The review page may be part-way through decoding a sheet. Same rule,
         # same reason: no thread may outlive the window, and none may still be

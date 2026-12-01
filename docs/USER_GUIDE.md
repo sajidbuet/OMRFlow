@@ -501,8 +501,58 @@ project also keeps its own log in `<project>/logs/project.log`. Attach the
 relevant log when reporting a problem - but check it first and remove anything
 you are not permitted to share.
 
+## Collecting evidence on exam day
+
+OMRFlow can keep a detailed record of an exam day so that the development team
+can see what worked, what did not, and how accurate the readings were. Nothing
+is sent anywhere: the record stays in the project's `evidence` folder until
+you export it and carry it over yourself.
+
+**Before the exam**
+
+1. **File > Settings > Evidence collection (exam day)**: tick *Collect detailed
+   diagnostics and operator activity*. A green-dot *Evidence collection on*
+   label appears in the status bar while it is on.
+2. Choose *Recognition images*. *Failed sheets and sheets needing review* (the
+   default) is usually enough; *Every sheet* writes three or four full-page
+   images per sheet, which is several gigabytes for a large exam.
+3. Enter your name under *Reviewer*. Notes and reports are recorded against it.
+
+**During the exam**
+
+- Work as usual. OMRFlow records which stages you used and for how long, the
+  commands and dialogs you used, every scan run with its duration, errors and
+  freezes. It records names of controls and counts, never what is typed into a
+  field or read from a sheet.
+- In **Resolve**, use **Flag Sheet...** on any sheet worth a note: *Machine read
+  an answer wrongly*, *Roll number / ID or set read wrongly*, alignment or scan
+  quality problems. Flagging changes nothing in the results.
+- **Check some sheets by hand.** Open *All processed sheets* in Resolve, compare
+  a sheet with the paper and flag it *Verified correct* when OMRFlow was right.
+  These checks are as valuable as the mistakes: together they show how often
+  OMRFlow is right.
+
+**After the exam**
+
+1. **Tools > Operator Report...**: scanner and settings, paper problems, time
+   and ease per stage, problems met, how many sheets you checked by hand and how
+   many disagreed, and how much you trust the results. You can save more than
+   one report.
+2. **Tools > Export Evidence Package...** (with processing stopped): choose a
+   folder outside the project, a ZIP or a folder, and whether to include the
+   scanned sheets. The package holds a consistent copy of the project, the
+   scans, the logs, your notes and reports, and a `SUMMARY.md` overview, with
+   a SHA-256 for every file in `manifest.json`.
+3. **The package contains candidate data** - roll numbers, answers, scores
+   and scanned sheets. Carry it on a drive you control and hand it to the
+   development team directly. Never attach it to a public issue.
+
+Turning collection off again stops all recording; what was already recorded
+stays in the project's `evidence` folder.
+
 ## Your data stays local
 
 OMRFlow runs entirely on your computer. Candidate data, scans, answer keys and
-results are not sent anywhere. Protecting that data according to your
-institution's policies remains your responsibility.
+results are not sent anywhere - evidence collection included: its record stays
+in the project folder until you export it yourself. Protecting that data
+according to your institution's policies remains your responsibility.

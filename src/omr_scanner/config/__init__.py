@@ -31,6 +31,7 @@ from omr_scanner.config.app_config import (
     load_app_config,
     save_app_config,
 )
+from omr_scanner.config.evidence import DiagnosticImages, EvidenceSettings
 from omr_scanner.config.paths import (
     app_config_file,
     app_log_file,
@@ -56,6 +57,8 @@ __all__ = [
     "MIN_UI_ZOOM_PERCENT",
     "UI_ZOOM_STEP_PERCENT",
     "AppConfig",
+    "DiagnosticImages",
+    "EvidenceSettings",
     "ProcessingMode",
     "ProcessingSettings",
     "app_config_file",

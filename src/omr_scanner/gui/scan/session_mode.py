@@ -93,12 +93,28 @@ def production_engine_factory(
     def build() -> object:
         from omr_scanner.services.continuous_engine import ContinuousEngine
         from omr_scanner.services.recognition_pool import ProcessRecogniser
-        from omr_scanner.services.recognition_settings import RecognitionOptions
+        from omr_scanner.services.recognition_settings import (
+            DiagnosticsOptions,
+            RecognitionOptions,
+        )
 
+        # Diagnostic images follow the same preference as a finite batch
+        # (exam-day evidence collection routes them to the project's evidence
+        # folder); off unless a folder is set, exactly as before.
+        writes = processing.writes_diagnostics
+        options = RecognitionOptions(
+            with_preview=False,
+            keep_bubble_measurements=writes,
+            diagnostics=DiagnosticsOptions(
+                enabled=writes,
+                directory=processing.diagnostics_dir,
+                failures_only=processing.diagnostics_failures_only,
+            ),
+        )
         recogniser = ProcessRecogniser(
             template,
             workers=processing.configured_worker_count(),
-            options=RecognitionOptions(with_preview=False, keep_bubble_measurements=False),
+            options=options,
             opencv_threads=processing.opencv_threads,
             recycle_after=processing.worker_recycle_after,
         )

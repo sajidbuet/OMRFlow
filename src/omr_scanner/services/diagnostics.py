@@ -114,6 +114,11 @@ def _environment_info(extra_environment: Mapping[str, str] | None) -> dict[str, 
     return info
 
 
+def environment_info(extra_environment: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Version, build, schema and platform facts - also used by the evidence package."""
+    return _environment_info(extra_environment)
+
+
 def _health_summary(
     database: ProjectDatabase | None, project_root: Path | None
 ) -> dict[str, object]:
@@ -258,4 +263,5 @@ __all__ = [
     "LOG_TAIL_LINES",
     "DiagnosticBundleManifest",
     "build_diagnostic_bundle",
+    "environment_info",
 ]

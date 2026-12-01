@@ -69,16 +69,20 @@ def configure_logging(*, level: int = logging.INFO, log_file: Path | None = None
         root.addHandler(_build_file_handler(log_file, level=level))
 
 
-def attach_log_file(log_file: Path, *, level: int = logging.INFO) -> logging.Handler:
+def attach_log_file(log_file: Path, *, level: int | None = None) -> logging.Handler:
     """Add an extra log file, typically the log of the project being opened.
 
     Args:
         log_file: Destination file; parent directories are created if missing.
-        level: Threshold for this handler only.
+        level: Threshold for this handler only. ``None`` (the default) means
+            INFO, or the root logger's level when that is lower - so a
+            project opened while DEBUG logging is on logs at DEBUG too.
 
     Returns:
         The installed handler, to be passed to :func:`detach_log_file` later.
     """
+    if level is None:
+        level = min(logging.INFO, logging.getLogger().level or logging.INFO)
     handler = _build_file_handler(log_file, level=level)
     logging.getLogger().addHandler(handler)
     return handler
@@ -88,6 +92,20 @@ def detach_log_file(handler: logging.Handler) -> None:
     """Remove and close a handler previously returned by :func:`attach_log_file`."""
     logging.getLogger().removeHandler(handler)
     handler.close()
+
+
+def set_log_level(level: int) -> None:
+    """Move the root logger and every OMRFlow-managed handler to ``level``.
+
+    The application log, the console and an open project's log all follow,
+    so exam-day evidence collection can switch DEBUG on and off while the
+    application runs. Handlers installed by anyone else are left alone.
+    """
+    root = logging.getLogger()
+    root.setLevel(level)
+    for handler in root.handlers:
+        if getattr(handler, _MANAGED_MARKER, False):
+            handler.setLevel(level)
 
 
 def _build_file_handler(log_file: Path, *, level: int) -> logging.Handler:

@@ -12,6 +12,55 @@ produced them, because that is how the work was sequenced and how
 
 ## [Unreleased]
 
+## [0.1.1-alpha.1] - Unreleased
+
+Alpha prerelease for the next real examination: **exam-day evidence
+collection**, so the exam computer's record of the day can be taken to the
+development computer. Every limitation of `0.1.1-alpha.0` still applies;
+nothing here has been used in a real scanning room yet.
+
+### Added
+
+- **Evidence collection** (*File > Settings > Evidence collection*), off by
+  default, with a status-bar indicator while on. Kept in
+  `<project>/evidence/`; nothing is sent anywhere; no database migration
+  (projects stay compatible with `0.1.1-alpha.0`).
+  - Detailed (DEBUG) application and project logs, switchable while running.
+  - Recognition diagnostic images in both Process All and session mode: failed
+    and review sheets only (default), every sheet, or none.
+  - Run telemetry (throughput, CPU, memory, disk) for every scan run.
+  - An operator activity log: stages and time spent, commands, dialogs, runs,
+    errors and freezes - control names and counts only, never candidate data.
+- **Flag Sheet...** in Resolve: a per-sheet note for the development team
+  (*verified correct* by hand, machine read wrong, roll/ID wrong, alignment,
+  scan quality, other). Changes nothing in the results.
+- **Tools > Operator Report...**: a structured end-of-session report (scanner,
+  paper problems, time and ease per stage, problems, hand-check counts,
+  confidence).
+- **Tools > Export Evidence Package...**: one ZIP or folder with a consistent
+  database copy (SQLite backup API), the project files, the scans (including
+  files batches only referenced, mapped in `scans/scan_map.csv`), application
+  logs and freeze reports, the audit ledger as CSV and a generated
+  `SUMMARY.md`, each file listed with its SHA-256 in `manifest.json`. The
+  package contains candidate data, and says so.
+
+### Changed
+
+- The Settings dialog's sections scroll, so the dialog fits a 1366x768 screen at
+  175% scaling.
+- An open project's log follows the application's log level (it was fixed at
+  INFO).
+
+### Fixed
+
+- The Scan stage's end-of-batch summary log line had nine placeholders and
+  eight values, so it was never written (a logging error instead). It now
+  includes the worker count.
+- Crash-test harness races found by the `0.1.1-alpha.0` release runs (test
+  code only): a free-running kill landing after every readable sheet (case 2),
+  folder-listing order on ext4 (session recovery GUI test), commit coalescing
+  under load (cases 4 and 11), and a journal check-then-use race.
+
 ## [0.1.1-alpha.0] - 2026-12-01
 
 Alpha prerelease. The plan was

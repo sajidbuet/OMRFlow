@@ -34,7 +34,7 @@ Closing this is the whole purpose of
 
 ---
 
-## `0.1.1-alpha.0` (candidate - not released): what is not qualified
+## `0.1.1-alpha.0` and later: what is not qualified
 
 Recorded by revised phase 10 (2026-10-07). Each line is a separate evidence
 track; none of them follows from another.
@@ -50,6 +50,24 @@ track; none of them follows from another.
 | 🟠 | Clean machine (Windows Sandbox) for this build | Not performed - Sandbox is not available on the build machine; the sanitised-environment substitutes passed |
 | 🟠 | The installed GUI driven by a person | Not performed - UI Automation walked it; nobody operated it |
 | ⚪ | Code signing | None - SmartScreen warns; not required for an Alpha |
+
+### Exam-day evidence collection (`0.1.1-alpha.1`)
+
+- **Tested only.** Automated tests and scripted runs; nobody has used it in a
+  real exam yet.
+- **The evidence package contains candidate data** (rolls, answers, scores,
+  scans). It is meant to be carried by hand to the development team, never
+  attached to a public issue. The privacy-safe *Create Diagnostic Bundle* is
+  unchanged for ordinary support requests.
+- **Size:** *Every sheet* recognition images are three or four full-page PNGs
+  per sheet - several gigabytes for a large exam. The default writes images
+  only for failed and review sheets.
+- **Hand checks are a convenience sample.** Sheets flagged *Verified correct*
+  are chosen by the operator, not at random. `SUMMARY.md` reports the
+  agreement rate with that caveat; it is not an accuracy measurement.
+- The activity log records control names, so a command without one appears by
+  its class name. Session-mode runs are recorded as run start and stop; their
+  per-batch counts are in the database copy, not the activity log.
 
 ---
 

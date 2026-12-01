@@ -46,7 +46,7 @@ import time
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import (
@@ -225,6 +225,16 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from omr_scanner.services.scan_lifecycle import ProcessedSheet
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class _FlagFacts(NamedTuple):
+    """The sheet a note is about (exam-day evidence)."""
+
+    scan_id: int
+    batch_id: str
+    file_name: str
+    image_sha256: str
+    detail: str
 
 QUEUE_STRETCH = 29
 WORKSPACE_STRETCH = 71
@@ -965,6 +975,17 @@ class ResolvePage(WorkflowPage):
         )
         self.reject_button.clicked.connect(self.prompt_reject_current_sheet)
         toolbar.addWidget(self.reject_button)
+
+        # Exam-day evidence: a note for the development team,
+        # never a change to the reading.
+        self.flag_button = QPushButton(load_icon("file-text"), "Flag Sheet...")
+        self.flag_button.setObjectName("flagSheetButton")
+        self.flag_button.setToolTip(
+            "Note this sheet for the development team: checked by hand and correct, "
+            "or read wrongly. Changes nothing in the results."
+        )
+        self.flag_button.clicked.connect(self.prompt_flag_current_sheet)
+        toolbar.addWidget(self.flag_button)
 
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -3834,6 +3855,9 @@ class ResolvePage(WorkflowPage):
             if named
             else "Set your reviewer name in File > Settings before rejecting a scan."
         )
+        self.flag_button.setEnabled(
+            named and not operational and self._reject_target() is not None
+        )
         if undo:
             self._refresh_undo_controls(named=named)
         self._refresh_reviewer_label()
@@ -4096,6 +4120,75 @@ class ResolvePage(WorkflowPage):
                 self.select_next_unresolved()
         self.lifecycle_changed.emit(scan_id)
         return True
+
+    def prompt_flag_current_sheet(self) -> bool:
+        """Ask what to note about the sheet on screen, then record it.
+
+        Owns the modal :class:`~omr_scanner.gui.evidence_dialogs.SheetNoteDialog`;
+        :meth:`flag_current_sheet` records without one and is what tests drive.
+        """
+        from omr_scanner.gui.evidence_dialogs import SheetNoteDialog
+
+        facts = self._flag_facts()
+        if facts is None or self.state.session is None:
+            return False
+        dialog = SheetNoteDialog(
+            self.state.session.root, operator=self.state.reviewer, parent=self,
+            scan_id=facts.scan_id, batch_id=facts.batch_id, file_name=facts.file_name,
+            image_sha256=facts.image_sha256, detail=facts.detail,
+        )
+        return dialog.exec() == SheetNoteDialog.DialogCode.Accepted
+
+    def flag_current_sheet(self, category: str, *, detail: str = "", text: str = "") -> bool:
+        """Record a note about the sheet on screen. No modal.
+
+        Args:
+            category: A :class:`~omr_scanner.services.sheet_notes.NoteCategory` value.
+            detail: Where on the sheet; defaults to the selected conflict's field.
+            text: The operator's words.
+
+        Returns:
+            Whether a note was recorded.
+        """
+        from omr_scanner.services import sheet_notes
+
+        facts = self._flag_facts()
+        if facts is None or self.state.session is None:
+            return False
+        try:
+            sheet_notes.add_note(
+                self.state.session.root,
+                scan_id=facts.scan_id,
+                batch_id=facts.batch_id,
+                file_name=facts.file_name,
+                image_sha256=facts.image_sha256,
+                category=sheet_notes.NoteCategory(category),
+                operator=self.state.reviewer,
+                detail=detail or facts.detail,
+                text=text,
+            )
+        except OMRScannerError as exc:
+            _LOGGER.warning("Sheet note not recorded: %s", exc)
+            return False
+        return True
+
+    def _flag_facts(self) -> _FlagFacts | None:
+        """The sheet a note would be about: ids, file name, hash, default detail."""
+        target = self._reject_target()
+        database = self.database
+        if target is None or database is None:
+            return None
+        scan_id, file_name = target
+        from omr_scanner.services.sheet_notes import sheet_identity
+
+        identity = sheet_identity(database, scan_id)
+        batch_id, sha256 = identity if identity is not None else (self.state.batch_id or "", "")
+        conflict = None if self.sheets_mode else self.current_conflict()
+        detail = ""
+        if conflict is not None:
+            question = getattr(conflict, "question_number", None)
+            detail = f"Q{question}" if question else str(getattr(conflict, "field_label", ""))
+        return _FlagFacts(scan_id, str(batch_id), file_name, str(sha256), detail)
 
     def _reject_target(self) -> tuple[int, str] | None:
         """``(scan id, file name)`` of the sheet *Reject / Rescan* would act on."""

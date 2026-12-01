@@ -1762,6 +1762,7 @@ class ScanPage(WorkflowPage):
             diagnostics=DiagnosticsOptions(
                 enabled=writes_diagnostics,
                 directory=processing.diagnostics_dir,
+                failures_only=processing.diagnostics_failures_only,
             ),
         )
 
@@ -2517,6 +2518,7 @@ class ScanPage(WorkflowPage):
             report.review_count,
             report.failed_count,
             report.written_count,
+            report.worker_count,
             format_duration(report.elapsed_seconds),
             format_rate(report.total / report.elapsed_seconds if report.elapsed_seconds else 0.0),
         )

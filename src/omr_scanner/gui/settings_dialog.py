@@ -29,6 +29,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -36,16 +38,19 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from omr_scanner.config import AppConfig
+from omr_scanner.config.evidence import DiagnosticImages, EvidenceSettings
 from omr_scanner.config.processing import (
     MAX_CONFIGURABLE_OPENCV_THREADS,
     ProcessingMode,
@@ -60,6 +65,12 @@ MODE_LABELS: tuple[tuple[ProcessingMode, str], ...] = (
     (ProcessingMode.CUSTOM, "Custom"),
 )
 """The offered modes, in the order they appear in the combo box."""
+
+EVIDENCE_IMAGE_LABELS: tuple[tuple[DiagnosticImages, str], ...] = (
+    (DiagnosticImages.FLAGGED, "Failed sheets and sheets needing review"),
+    (DiagnosticImages.ALL, "Every sheet (3-4 full-page images each - large)"),
+    (DiagnosticImages.OFF, "None"),
+)
 
 MODE_EXPLANATIONS: dict[ProcessingMode, str] = {
     ProcessingMode.AUTOMATIC: (
@@ -109,11 +120,25 @@ class SettingsDialog(QDialog):
         self._diagnostics_dir: Path | None = config.processing.diagnostics_dir
 
         layout = QVBoxLayout(self)
-        scale_layout(layout, spacing=10)
-        layout.addWidget(self._build_processing_group())
-        layout.addWidget(self._build_advanced_group())
-        layout.addWidget(self._build_diagnostics_group())
-        layout.addWidget(self._build_reviewer_group())
+        # The sections scroll, the buttons do not: with the evidence section
+        # the dialog is taller than a 1366x768 laptop at 175% scaling offers.
+        sections = QWidget()
+        sections.setObjectName("settingsSections")
+        sections_layout = QVBoxLayout(sections)
+        sections_layout.setContentsMargins(0, 0, 0, 0)
+        scale_layout(sections_layout, spacing=10)
+        sections_layout.addWidget(self._build_processing_group())
+        sections_layout.addWidget(self._build_advanced_group())
+        sections_layout.addWidget(self._build_diagnostics_group())
+        sections_layout.addWidget(self._build_evidence_group())
+        sections_layout.addWidget(self._build_reviewer_group())
+        self.sections_scroll = QScrollArea()
+        self.sections_scroll.setObjectName("settingsScrollArea")
+        self.sections_scroll.setWidgetResizable(True)
+        self.sections_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.sections_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.sections_scroll.setWidget(sections)
+        layout.addWidget(self.sections_scroll, 1)
 
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -124,6 +149,19 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.buttons)
 
         self._load(config.processing)
+        self._fit_to_screen(sections)
+
+    def _fit_to_screen(self, sections: QWidget) -> None:
+        """Open as tall as the sections need, but never taller than the screen."""
+        hint = sections.sizeHint()
+        width = hint.width() + self.sections_scroll.verticalScrollBar().sizeHint().width() + 24
+        height = hint.height() + self.buttons.sizeHint().height() + 40
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is not None:
+            available = screen.availableGeometry()
+            height = min(height, int(available.height() * 0.9))
+            width = min(width, int(available.width() * 0.9))
+        self.resize(width, height)
 
     # ------------------------------------------------------------------
     # Construction
@@ -272,6 +310,86 @@ class SettingsDialog(QDialog):
         layout.addWidget(self.diagnostics_folder_label)
         return box
 
+    def _build_evidence_group(self) -> QGroupBox:
+        """Build the Evidence collection section.
+
+        For an exam day whose record goes back to the development computer:
+        detailed logs, recognition images, run telemetry and what the
+        operator did, kept in the project's ``evidence`` folder. Nothing is
+        sent anywhere; the operator exports it with Tools > Export Evidence
+        Package.
+        """
+        box = QGroupBox("Evidence collection (exam day)")
+        box.setObjectName("evidenceSettingsGroup")
+        layout = QVBoxLayout(box)
+        evidence = self._config.evidence
+
+        self.evidence_checkbox = QCheckBox(
+            "Collect detailed diagnostics and operator activity"
+        )
+        self.evidence_checkbox.setObjectName("evidenceCheckBox")
+        self.evidence_checkbox.setChecked(evidence.enabled)
+        self.evidence_checkbox.setToolTip(
+            "Keeps a detailed record in the project's evidence folder so the "
+            "development team can improve OMRFlow. Nothing leaves this computer."
+        )
+        layout.addWidget(self.evidence_checkbox)
+
+        form = QFormLayout()
+        self.evidence_images_combo = QComboBox()
+        self.evidence_images_combo.setObjectName("evidenceImagesCombo")
+        for value, label in EVIDENCE_IMAGE_LABELS:
+            self.evidence_images_combo.addItem(label, value.value)
+        self.evidence_images_combo.setCurrentIndex(
+            max(self.evidence_images_combo.findData(evidence.diagnostic_images.value), 0)
+        )
+        form.addRow("Recognition images:", self.evidence_images_combo)
+        layout.addLayout(form)
+
+        self.evidence_debug_checkbox = QCheckBox("Detailed (debug) logs")
+        self.evidence_debug_checkbox.setObjectName("evidenceDebugCheckBox")
+        self.evidence_debug_checkbox.setChecked(evidence.debug_logging)
+        layout.addWidget(self.evidence_debug_checkbox)
+
+        self.evidence_telemetry_checkbox = QCheckBox(
+            "Performance samples during runs (speed, CPU, memory)"
+        )
+        self.evidence_telemetry_checkbox.setObjectName("evidenceTelemetryCheckBox")
+        self.evidence_telemetry_checkbox.setChecked(evidence.telemetry)
+        layout.addWidget(self.evidence_telemetry_checkbox)
+
+        note = QLabel(
+            "Recorded in the project's <i>evidence</i> folder: what you do in "
+            "OMRFlow (stages, commands, timings - never candidate data), sheet "
+            "notes and reports you write, and the images and logs above. Use "
+            "<b>Tools &gt; Export Evidence Package</b> to take it to the "
+            "development team. The package contains candidate data."
+        )
+        note.setObjectName("evidenceNote")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        self.evidence_checkbox.toggled.connect(self._refresh_evidence)
+        self._refresh_evidence()
+        return box
+
+    def _refresh_evidence(self, _checked: bool = False) -> None:
+        enabled = self.evidence_checkbox.isChecked()
+        for widget in (
+            self.evidence_images_combo,
+            self.evidence_debug_checkbox,
+            self.evidence_telemetry_checkbox,
+        ):
+            widget.setEnabled(enabled)
+
+    def evidence_settings(self) -> EvidenceSettings:
+        """The evidence settings the dialog currently describes."""
+        return EvidenceSettings(
+            enabled=self.evidence_checkbox.isChecked(),
+            diagnostic_images=DiagnosticImages(self.evidence_images_combo.currentData()),
+            debug_logging=self.evidence_debug_checkbox.isChecked(),
+            telemetry=self.evidence_telemetry_checkbox.isChecked(),
+        )
+
     # ------------------------------------------------------------------
     # State
     # ------------------------------------------------------------------
@@ -368,4 +486,4 @@ class SettingsDialog(QDialog):
             self.diagnostics_folder_label.setText("No diagnostics folder selected")
 
 
-__all__ = ["MODE_EXPLANATIONS", "MODE_LABELS", "SettingsDialog"]
+__all__ = ["EVIDENCE_IMAGE_LABELS", "MODE_EXPLANATIONS", "MODE_LABELS", "SettingsDialog"]

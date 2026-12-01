@@ -157,6 +157,10 @@ class ProcessingSettings(BaseModel):
     )
     diagnostics_enabled: bool = False
     diagnostics_dir: Path | None = None
+    diagnostics_failures_only: bool = False
+    """Write images only for sheets that failed or need review. Set by
+    exam-day evidence collection's *flagged* choice; the stored preference
+    keeps it off."""
     opencv_threads: int = Field(
         default=DEFAULT_OPENCV_THREADS, ge=1, le=MAX_CONFIGURABLE_OPENCV_THREADS
     )
