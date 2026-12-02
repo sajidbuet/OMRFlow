@@ -481,6 +481,28 @@ class TestWorkspace:
         }
         assert page.zoom_view.zoom > page.normalised_view.zoom
 
+    def test_the_markers_toggle_draws_the_alignment_markers(
+        self, qtbot, page: ResolvePage
+    ):
+        select_first(qtbot, page, ConflictType.IDENTIFIER_MULTIPLE)
+        page.markers_toggle.setChecked(True)
+        assert page.zoom_view._overlay.show_markers is True
+        assert len(page.zoom_view._overlay._markers) == 4
+        page.markers_toggle.setChecked(False)
+        assert page.zoom_view._overlay.show_markers is False
+
+    def test_the_all_marks_toggle_draws_every_detected_mark(
+        self, qtbot, page: ResolvePage
+    ):
+        select_first(qtbot, page, ConflictType.IDENTIFIER_MULTIPLE)
+        conflict = page.current_conflict()
+        page.all_marks_toggle.setChecked(True)
+        drawn = page.zoom_view._overlay._bubbles
+        assert any(item.zone_id != conflict.field.zone_id for item in drawn)
+        page.all_marks_toggle.setChecked(False)
+        drawn = page.zoom_view._overlay._bubbles
+        assert all(item.zone_id == conflict.field.zone_id for item in drawn)
+
     def test_the_original_view_carries_no_overlay(self, qtbot, page: ResolvePage):
         # Overlay coordinates are canonical-page pixels; the original is not in
         # that frame, so drawing them there would be wrong everywhere while

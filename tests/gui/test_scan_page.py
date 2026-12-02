@@ -579,6 +579,18 @@ class TestEPreview:
         assert previewed.preview.has_page is True
         assert previewed.preview.zoom == pytest.approx(zoom_before, rel=1e-3)
 
+    def test_the_markers_checkbox_shows_the_detected_alignment_markers(
+        self, previewed: ScanPage
+    ):
+        overlay = previewed.preview._overlay
+        assert len(overlay._markers) == 4
+        assert overlay.show_markers is previewed.markers_checkbox.isChecked()
+
+        previewed.markers_checkbox.setChecked(False)
+        assert overlay.show_markers is False
+        previewed.markers_checkbox.setChecked(True)
+        assert overlay.show_markers is True
+
     def test_stepping_next_and_previous_returns_to_the_same_scan(
         self, previewed: ScanPage
     ):

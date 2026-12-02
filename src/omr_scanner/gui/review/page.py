@@ -61,6 +61,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -536,6 +537,8 @@ class ResolvePage(WorkflowPage):
         self._worker: SheetWorker | OriginalImageWorker | None = None
         self._workers: list[SheetWorker | OriginalImageWorker] = []
         self._loaded_scan_id: int | None = None
+        self._overlay_conflict: ConflictRecord | None = None
+        """The conflict the views were last drawn for; an overlay toggle redraws it."""
         self._suppress_selection = False
         self._batch_unresolved = 0
         self._preferred_tab = ZOOM_TAB_INDEX
@@ -1060,8 +1063,89 @@ class ResolvePage(WorkflowPage):
         original_layout.addWidget(self.original_note)
         self.view_tabs.addTab(original_tab, "Original scan")
 
+        # What the rectified views draw besides the disputed field: the four
+        # alignment markers as detected (and where the template expects
+        # them), and every mark the engine read on the sheet - for checking a
+        # sheet whose registration or reading looks wrong. Off by default:
+        # the disputed group is what a decision is made from.
+        overlay_bar = QWidget()
+        overlay_bar.setObjectName("reviewOverlayToggles")
+        overlay_layout = QHBoxLayout(overlay_bar)
+        overlay_layout.setContentsMargins(0, 0, 4, 0)
+        scale_layout(overlay_layout, spacing=Spacing.SM)
+        self.markers_toggle = QCheckBox("Markers")
+        self.markers_toggle.setObjectName("reviewMarkersToggle")
+        self.markers_toggle.setToolTip(
+            "Show the alignment markers as detected (green = where expected, red = "
+            "displaced) and where the template expects them (blue cross)"
+        )
+        self.all_marks_toggle = QCheckBox("All marks")
+        self.all_marks_toggle.setObjectName("reviewAllMarksToggle")
+        self.all_marks_toggle.setToolTip(
+            "Show every mark the engine read on the sheet, not only the disputed field's"
+        )
+        for toggle in (self.markers_toggle, self.all_marks_toggle):
+            toggle.toggled.connect(self._refresh_view_overlays)
+            overlay_layout.addWidget(toggle)
+        self.view_tabs.setCornerWidget(overlay_bar, Qt.Corner.TopRightCorner)
+
         self.view_tabs.currentChanged.connect(self._on_view_tab_changed)
         return self.view_tabs
+
+    def _overlay_bubbles(self, conflict: ConflictRecord) -> tuple[BubbleView, ...]:
+        """The disputed group's bubbles, plus every marked bubble when *All marks* is on."""
+        group = self._conflict_bubbles(conflict)
+        bundle = self.state.bundle
+        if not self.all_marks_toggle.isChecked() or bundle is None or bundle.result is None:
+            return group
+        shown = {(item.zone_id, item.row, item.column) for item in group}
+        marked = tuple(
+            item
+            for item in bundle.result.bubbles
+            if item.selected and (item.zone_id, item.row, item.column) not in shown
+        )
+        return group + marked
+
+    def _apply_rectified_overlay(self, view: ScanPreviewView, conflict: ConflictRecord) -> None:
+        """Give one rectified view its zones, bubbles and - if asked - markers."""
+        bundle = self.state.bundle
+        if bundle is None or bundle.result is None:
+            return
+        markers_on = self.markers_toggle.isChecked()
+        view.set_overlay(
+            bundle.result.zones,
+            self._overlay_bubbles(conflict),
+            bundle.result.markers if markers_on else (),
+        )
+        # `status_symbols=False`: the `?` beside the bubble the engine
+        # nearly chose is what the lane outline replaced. Leaving both
+        # on would say the same thing twice, in two places, and point
+        # at one bubble of a group the reviewer has to read as a whole.
+        view.set_overlay_visible(
+            zones=True,
+            bubbles=True,
+            empty=True,
+            markers=markers_on,
+            centers=True,
+            status_symbols=False,
+            # See NEUTRAL_OUTLINE: on this stage amber means "the
+            # machine read this mark" and red means "a person decided
+            # this", and a zone outlined red because its status is
+            # `multiple` would be a third meaning for the same colour
+            # inside the same rectangle.
+            status_colors=False,
+        )
+
+    def _refresh_view_overlays(self) -> None:
+        """Redraw the rectified views' overlays after a toggle; no re-read, no re-fit."""
+        conflict = self._overlay_conflict
+        bundle = self.state.bundle
+        if conflict is None or bundle is None or bundle.result is None:
+            return
+        if bundle.result.preview is None:
+            return
+        for view in (self.normalised_view, self.zoom_view):
+            self._apply_rectified_overlay(view, conflict)
 
     def _build_decision_panel(self) -> QWidget:
         """Build the evidence display and the action controls.
@@ -2412,6 +2496,7 @@ class ResolvePage(WorkflowPage):
         bundle = self.state.bundle
         if bundle is None:
             return
+        self._overlay_conflict = conflict
 
         result = bundle.result
         if result is not None and result.preview is not None:
@@ -2423,26 +2508,9 @@ class ResolvePage(WorkflowPage):
                     canonical_height=result.canonical_height,
                     preview_scale=result.preview_scale,
                 )
-                view.set_overlay(result.zones, self._conflict_bubbles(conflict), ())
                 view.set_lanes(lanes)
                 view.set_scan_quality(result.scan_quality)
-                # `status_symbols=False`: the `?` beside the bubble the engine
-                # nearly chose is what the lane outline replaced. Leaving both
-                # on would say the same thing twice, in two places, and point
-                # at one bubble of a group the reviewer has to read as a whole.
-                view.set_overlay_visible(
-                    zones=True,
-                    bubbles=True,
-                    empty=True,
-                    centers=True,
-                    status_symbols=False,
-                    # See NEUTRAL_OUTLINE: on this stage amber means "the
-                    # machine read this mark" and red means "a person decided
-                    # this", and a zone outlined red because its status is
-                    # `multiple` would be a third meaning for the same colour
-                    # inside the same rectangle.
-                    status_colors=False,
-                )
+                self._apply_rectified_overlay(view, conflict)
             self.normalised_view.fit_to_window()
             self._focus_zoom_on_conflict()
         else:

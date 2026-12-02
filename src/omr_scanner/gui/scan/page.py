@@ -967,6 +967,15 @@ class ScanPage(WorkflowPage):
         self.empty_checkbox.toggled.connect(self._refresh_overlay_visibility)
         toolbar.addWidget(self.empty_checkbox)
 
+        self.markers_checkbox = QCheckBox("Markers")
+        self.markers_checkbox.setObjectName("overlayMarkersCheckBox")
+        self.markers_checkbox.setToolTip(
+            "Show the alignment markers as detected (green = where expected, red = "
+            "displaced) and where the template expects them (blue cross)"
+        )
+        self.markers_checkbox.toggled.connect(self._refresh_overlay_visibility)
+        toolbar.addWidget(self.markers_checkbox)
+
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
@@ -3161,7 +3170,7 @@ class ScanPage(WorkflowPage):
             canonical_height=result.canonical_height,
             preview_scale=result.preview_scale,
         )
-        self.preview.set_overlay(result.zones, result.bubbles)
+        self.preview.set_overlay(result.zones, result.bubbles, result.markers)
         self.preview.set_scan_quality(result.scan_quality)
         self._refresh_overlay_visibility()
         self.preview.fit_to_window()
@@ -3176,6 +3185,7 @@ class ScanPage(WorkflowPage):
             zones=self.zones_checkbox.isChecked(),
             bubbles=self.bubbles_checkbox.isChecked(),
             empty=self.empty_checkbox.isChecked(),
+            markers=self.markers_checkbox.isChecked(),
         )
 
     # ------------------------------------------------------------------
