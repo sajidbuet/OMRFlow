@@ -210,6 +210,27 @@ class TestAProgressPanel:
         assert page.progress_counts_label.text() == "0 / 10,000 processed"
         # Never "Remaining 00:00:00", which would read as "nearly done".
         assert "Calculating..." in page.progress_timing_label.text()
+        # Busy, not a 0% bar that looks stalled.
+        assert page.progress_bar.maximum() == 0
+
+    def test_a_start_up_stage_stays_on_screen_until_the_first_sheet(self, page: ScanPage):
+        page._on_stage("Starting 8 recognition worker(s)...")
+        page._render_progress(snapshot(successful=0, warnings=0, failed=0, eta_seconds=None))
+        assert page.progress_label.text() == "Starting 8 recognition worker(s)..."
+        assert page.progress_bar.maximum() == 0
+        assert page.progress_counts_label.text() == "0 / 10,000 processed"
+
+        page._on_stage("")  # the worker's signal that the first sheet finished
+        page._render_progress(snapshot(successful=1, warnings=0, failed=0, eta_seconds=None))
+        assert page.progress_label.text() == "Processing OMR scans..."
+        assert page.progress_bar.maximum() == 10_000
+
+    def test_the_progress_readout_sits_above_process_all(self, page: ScanPage):
+        # The bottom of the control column is scrolled out of view on a laptop;
+        # the readout must be where the click was.
+        layout = page.process_all_button.parentWidget().layout()
+        order = [layout.itemAt(i).widget() for i in range(layout.count())]
+        assert order.index(page._progress_panel) < order.index(page.process_all_button)
 
 
 # ----------------------------------------------------------------------

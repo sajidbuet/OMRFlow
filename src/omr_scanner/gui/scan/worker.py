@@ -141,6 +141,15 @@ class BatchWorker(QThread):
     scan session already holds their exact bytes (0.1.1 phase 4)."""
     finished_report = Signal(object)
     failed = Signal(str)
+    stage = Signal(str)
+    """``str``: what the run is doing *before* the first sheet is read -
+    fingerprinting the files, starting the worker processes - so the page can
+    say so instead of showing a bar that does not move. ``""`` once the first
+    sheet is done."""
+    finishing = Signal(str)
+    """``str``: what the run is doing after the last sheet - saving, the
+    batch-wide review pass. Separate from :attr:`stage` so a start-up message
+    that arrives late can be told apart from one about the end of the run."""
 
     def __init__(
         self,
@@ -166,6 +175,13 @@ class BatchWorker(QThread):
         self._tracker.start(len(self._paths), workers=self._workers)
         self._recorder = recorder
         self._hooks = hooks
+        self._reading = False
+        self.review_state_completed = False
+        """Whether :meth:`run` completed the batch-scope review state itself."""
+        self.review_state_failed = False
+        """Whether that pass raised; the page then says the queue was not written."""
+        self.review_duplicates = 0
+        """Duplicate identifiers the pass found."""
         if recorder is not None:
             recorder.on_commit = self._on_committed
 
@@ -210,10 +226,20 @@ class BatchWorker(QThread):
 
     def run(self) -> None:
         """Process the batch. Runs on the worker thread; touches no widget."""
+        count = f"{len(self._paths):,}"
+        if self._recorder is not None:
+            self.stage.emit(f"Fingerprinting {count} scan file(s)...")
         self._hash_sources_for_provenance()
+        if self._recorder is not None:
+            self.stage.emit("Checking for exact duplicate images...")
         self._leave_exact_duplicates_unread()
         if self._hooks is not None:
             self._hooks.submitted(self._batch_id, tuple(self._paths))
+        self.stage.emit(
+            f"Starting {self._workers} recognition worker(s)..."
+            if self._workers > 1
+            else "Starting recognition..."
+        )
         try:
             report = process_batch(
                 self._paths,
@@ -233,9 +259,41 @@ class BatchWorker(QThread):
         # Flush before announcing the run is over. Anything still buffered is
         # finished work, and the page reports completion off the back of this
         # signal - so the last few sheets must be durable before it does.
+        self.finishing.emit("Saving the last results...")
         self._flush_recorder()
+        self._complete_review_state()
         self._tracker.finish(cancelled=report.cancelled)
         self.finished_report.emit(report)
+
+    def _complete_review_state(self) -> None:
+        """Run the batch-scope review pass here, not on the GUI thread.
+
+        Duplicate identifiers and undefined set codes depend on the whole
+        batch (ADR-0006), so they are completed once every sheet has
+        committed - by this thread, which already owns the run's writes. On
+        6,400 sheets the pass takes seconds; on the GUI thread that froze the
+        window just as the run reported success. The run hooks fire in the
+        same order as before: recognised, then review state completed.
+        """
+        if self._recorder is None:
+            return
+        from omr_scanner.errors import OMRScannerError
+        from omr_scanner.services import scan_recovery
+
+        batch_id = self._recorder.batch_id
+        if self._hooks is not None:
+            self._hooks.run_recognised(batch_id)
+        self.finishing.emit("Checking duplicate IDs and set codes across the batch...")
+        try:
+            self.review_duplicates = scan_recovery.complete_batch_review_state(
+                self._recorder.database, batch_id
+            )
+        except OMRScannerError:
+            _LOGGER.exception("Conflicts could not be recorded for batch %s", batch_id)
+            self.review_state_failed = True
+        self.review_state_completed = True
+        if self._hooks is not None:
+            self._hooks.review_state_completed(batch_id)
 
     @property
     def _batch_id(self) -> str | None:
@@ -320,6 +378,10 @@ class BatchWorker(QThread):
         sheet is only *in flight* here; it is counted when it commits.
         """
         status = TERMINAL_OUTCOMES.get(update.outcome)
+        if status is not None and not self._reading:
+            # The first finished sheet: the start-up stages are over.
+            self._reading = True
+            self.stage.emit("")
         if status is not None:
             if self._recorder is not None:
                 self._tracker.note_read()
@@ -352,6 +414,39 @@ class BatchWorker(QThread):
             self.scan_done.emit(processed)
         if self._hooks is not None:
             self._hooks.committed(self._batch_id, outcomes)
+
+
+class ScanCollectWorker(QThread):
+    """Expands an Add Folder / Add Scans selection into scan files, off the GUI thread.
+
+    Listing a folder of thousands of scans on a slow or network drive takes
+    seconds; on the GUI thread that froze the window right after the folder
+    dialog closed. This thread only *finds* files - it touches no widget and
+    no database - and hands back ``(path, resolved)`` pairs from
+    :func:`~omr_scanner.services.scan_import.collect_scan_files_resolved`.
+
+    Signals:
+        ready: ``tuple[tuple[Path, Path], ...]`` when the walk finishes.
+        failed: ``str`` when the selection could not be read at all.
+    """
+
+    ready = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, selection: Sequence[Path], parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._selection = tuple(selection)
+
+    def run(self) -> None:
+        """Walk the selection. Runs on the worker thread."""
+        from omr_scanner.services.scan_import import collect_scan_files_resolved
+
+        try:
+            found = collect_scan_files_resolved(self._selection)
+        except OSError as exc:
+            self.failed.emit(str(exc))
+            return
+        self.ready.emit(found)
 
 
 class PreviewWorker(QThread):

@@ -129,6 +129,39 @@ class TestBatchIsRecorded:
         assert summary.processed == 3
         assert summary.status == BatchStatus.COMPLETED.value
 
+    def test_the_batch_review_pass_runs_off_the_gui_thread(
+        self, qtbot, page: ScanPage, make_scans, monkeypatch
+    ):
+        # On 6,400 sheets the batch-wide pass (duplicate IDs, undefined set
+        # codes) took seconds; on the GUI thread it froze the window exactly
+        # when the run reported success.
+        import threading
+
+        from omr_scanner.services import scan_recovery
+
+        real = scan_recovery.complete_batch_review_state
+        threads: list[threading.Thread] = []
+
+        def spy(database, batch_id) -> int:
+            threads.append(threading.current_thread())
+            return real(database, batch_id)
+
+        monkeypatch.setattr(scan_recovery, "complete_batch_review_state", spy)
+        stages: list[str] = []
+        page.add_scan_paths(make_scans(2))
+
+        def start() -> bool:
+            started = page.process_all()
+            page._worker.finishing.connect(stages.append)
+            return started
+
+        run_and_wait(qtbot, page, start)
+
+        assert len(threads) == 1
+        assert threads[0] is not threading.main_thread()
+        assert page.conflict_label.text()  # the outcome still reaches the page
+        assert "Checking duplicate IDs and set codes across the batch..." in stages
+
     def test_the_page_reports_the_stored_state(self, qtbot, page: ScanPage, make_scans):
         page.add_scan_paths(make_scans(2))
         run_and_wait(qtbot, page, page.process_all)

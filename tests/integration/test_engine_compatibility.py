@@ -73,9 +73,9 @@ def run_finite(rig: EngineRig, sheets: Sequence[bytes]) -> str:
     ``ScanPage._start_batch`` registers the batch (``start_batch``), marks the
     run's sheets queued and the batch running, records through a
     ``BatchRecorder`` with the template (the work unit); ``BatchWorker.run``
-    first records the manual intake source and links exact duplicates; at the
-    end ``_generate_conflicts`` completes the batch-scope review state and
-    ``_settle_batch_state`` finalises.
+    first records the manual intake source and links exact duplicates, and at
+    the end completes the batch-scope review state; the page's
+    ``_settle_batch_state`` then finalises.
     """
     folder = rig.project.project.layout.scans_original_dir / "finite"
     folder.mkdir(parents=True, exist_ok=True)

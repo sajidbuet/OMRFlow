@@ -330,6 +330,29 @@ class TestCImportScan:
         names = [entry.path.name for entry in loaded_page.state.entries]
         assert names == ["scan1.png", "scan2.png", "scan3.png", "scan10.png"]
 
+    def test_add_folder_reads_the_folder_off_the_gui_thread(
+        self, loaded_page: ScanPage, write_sheet, tmp_path: Path, qtbot
+    ):
+        # The dialog path: the walk runs on a worker thread, the panel says
+        # so, and the list's controls wait for it - then the list fills in
+        # exactly as the synchronous path would have filled it.
+        for name in ("scan1.png", "scan2.png", "scan10.png"):
+            write_sheet(name)
+        loaded_page.add_scan_paths([tmp_path / "scans" / "scan1.png"])  # already listed
+
+        assert loaded_page._collect_in_background([tmp_path / "scans"]) is True
+        assert "for scan images" in loaded_page.progress_label.text()
+        assert loaded_page.progress_bar.maximum() == 0
+        assert not loaded_page.add_folder_button.isEnabled()
+        assert not loaded_page.process_all_button.isEnabled()
+
+        qtbot.waitUntil(lambda: loaded_page._collector is None, timeout=10_000)
+        names = [entry.path.name for entry in loaded_page.state.entries]
+        assert names == ["scan1.png", "scan2.png", "scan10.png"]
+        assert loaded_page.add_folder_button.isEnabled()
+        assert loaded_page.process_all_button.isEnabled()
+        assert loaded_page.progress_bar.maximum() == 100
+
     def test_selecting_a_scan_reports_it_and_says_it_is_unprocessed(
         self, loaded_page: ScanPage, write_sheet, qtbot
     ):
@@ -435,7 +458,12 @@ class TestDProcess:
         process(qtbot, loaded_page)
 
         assert seen, "no progress reached the GUI thread during the run"
-        assert any("Processing" in text for text in seen)
+        # The bar moved under an in-run message: reading, or - when a refresh
+        # tick lands after the last sheet - saving it. Never a start-up stage.
+        assert any(
+            "Processing" in text or text == "Saving the last results..." for text in seen
+        ), seen
+        assert not any(text.startswith(("Starting", "Fingerprinting")) for text in seen), seen
         assert loaded_page.progress_bar.value() == loaded_page.progress_bar.maximum()
 
     def test_the_controls_come_back_after_a_run(self, processed_page: ScanPage):

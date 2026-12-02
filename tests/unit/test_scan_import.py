@@ -9,6 +9,7 @@ import pytest
 from omr_scanner.services.scan_import import (
     SUPPORTED_SCAN_SUFFIXES,
     collect_scan_files,
+    collect_scan_files_resolved,
     is_supported_scan,
     natural_sort_key,
 )
@@ -148,3 +149,25 @@ class TestCollectScanFiles:
     def test_an_empty_folder_collects_nothing(self, tmp_path: Path):
         (tmp_path / "empty").mkdir()
         assert collect_scan_files([tmp_path / "empty"]) == ()
+
+    def test_the_resolved_paths_match_a_per_file_resolve(self, tmp_path: Path):
+        # The folder walk resolves the folder once, not every file (7 s ->
+        # 0.3 s for 6,400 scans); each key must still equal `resolve()`.
+        touch(tmp_path / "scans", "b.png", "a.PNG", "notes.txt", "c.tif")
+        (tmp_path / "scans" / "folder.png").mkdir()  # a directory, not a scan
+        pairs = collect_scan_files_resolved([tmp_path / "scans" / "."])
+        assert [path.name for path, _ in pairs] == ["a.PNG", "b.png", "c.tif"]
+        for path, resolved in pairs:
+            assert resolved == path.resolve()
+
+    def test_a_symlinked_scan_is_keyed_by_its_target(self, tmp_path: Path):
+        real = touch(tmp_path / "real", "a.png")[0]
+        folder = tmp_path / "links"
+        folder.mkdir()
+        try:
+            (folder / "link.png").symlink_to(real)
+        except OSError:
+            pytest.skip("this account cannot create symbolic links")
+        pairs = collect_scan_files_resolved([folder, real])
+        assert len(pairs) == 1  # the link and its target are one file
+        assert pairs[0][1] == real.resolve()

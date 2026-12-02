@@ -115,6 +115,46 @@ class TestRegisteringABatch:
         batch_id = batch_store.create_batch(database, [ghost], identity=identity)
         assert batch_store.scan_paths(database, batch_id) == (ghost,)
 
+    def test_a_large_folder_records_the_same_size_and_time_as_stat(
+        self, database, identity, tmp_path
+    ):
+        # Registration reads the folder listing instead of stat'ing each file
+        # (6,400 stat calls froze Process All for seconds); the stored values
+        # must be exactly what a per-file stat reports, or a resume would
+        # think every source had been replaced.
+        paths = paths_for(40, tmp_path)
+        (tmp_path / "scan_005.png").write_bytes(b"a different, longer content")
+        listed = batch_store._stat_by_listing(paths)
+        assert len(listed) == 40
+        for path in paths:
+            stat = path.stat()
+            assert listed[str(path)] == (int(stat.st_size), float(stat.st_mtime))
+
+        batch_id = batch_store.create_batch(database, paths, identity=identity)
+        from sqlalchemy import select
+
+        from omr_scanner.database.models import BatchScan
+
+        with database.session() as session:
+            rows = {
+                row.source_path: (row.file_size, row.modified_at)
+                for row in session.scalars(
+                    select(BatchScan).where(BatchScan.batch_id == batch_id)
+                )
+            }
+        assert rows[str(tmp_path / "scan_005.png")][0] == len(b"a different, longer content")
+        assert rows == listed
+
+    def test_a_handful_of_files_and_a_missing_one_still_register(
+        self, database, identity, tmp_path
+    ):
+        # Below the listing threshold, and a path that does not exist: both go
+        # through the per-file fallback, unchanged.
+        paths = [*paths_for(3, tmp_path), tmp_path / "gone.png"]
+        assert batch_store._stat_by_listing(paths) == {}
+        batch_id = batch_store.create_batch(database, paths, identity=identity)
+        assert batch_store.scan_paths(database, batch_id) == tuple(paths)
+
     def test_two_batches_are_independent(self, database, identity, tmp_path):
         first = batch_store.create_batch(database, paths_for(2, tmp_path), identity=identity)
         other = tmp_path / "other"

@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -376,7 +377,11 @@ def insert_batch(
     # turns `PRAGMA foreign_keys` on), so the batch row has to be on disk
     # inside this transaction before any scan row can reference it.
     session.flush()
-    session.add_all(_scan_row(identifier, index, path) for index, path in enumerate(paths))
+    known = _stat_by_listing(paths)
+    session.add_all(
+        _scan_row(identifier, index, path, known.get(str(path)))
+        for index, path in enumerate(paths)
+    )
     _LOGGER.info(
         "Batch %s registered: %d scan(s) from %s with template '%s' (%s)",
         identifier,
@@ -388,7 +393,45 @@ def insert_batch(
     return identifier
 
 
-def _scan_row(batch_id: str, index: int, path: Path) -> BatchScan:
+def _stat_by_listing(paths: Sequence[Path]) -> dict[str, tuple[int, float]]:
+    """Size and modification time of ``paths``, one directory listing per folder.
+
+    ``Path.stat()`` per file costs a system call each - 4.5 s for 6,400 scans
+    on a slow drive, all on the GUI thread when Process All registers a batch.
+    ``os.scandir`` returns the same two values for a whole folder in one pass
+    (on Windows without any per-file call). Folders holding only a few of the
+    batch's files are left to the per-file fallback in :func:`_scan_row`, so a
+    hand-picked handful from a 50,000-file folder does not list all of it.
+    """
+    by_folder: dict[Path, set[str]] = {}
+    for path in paths:
+        by_folder.setdefault(path.parent, set()).add(path.name)
+    found: dict[str, tuple[int, float]] = {}
+    for folder, names in by_folder.items():
+        if len(names) < _LISTING_THRESHOLD:
+            continue
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.name not in names:
+                        continue
+                    try:
+                        stat = entry.stat()
+                    except OSError:
+                        continue
+                    found[str(folder / entry.name)] = (int(stat.st_size), float(stat.st_mtime))
+        except OSError:
+            continue
+    return found
+
+
+_LISTING_THRESHOLD = 32
+"""Fewer of a batch's files than this in one folder are stat'ed one by one."""
+
+
+def _scan_row(
+    batch_id: str, index: int, path: Path, known: tuple[int, float] | None = None
+) -> BatchScan:
     """Build one PENDING scan row, recording what the file looked like now.
 
     Size and modification time are captured rather than a content hash: they
@@ -396,15 +439,19 @@ def _scan_row(batch_id: str, index: int, path: Path) -> BatchScan:
     stays instant, and they are enough to notice that a source file was
     replaced between the original run and a resume. Hashing every scan would
     read every byte of the batch twice for a check that almost never fires.
+    ``known`` carries both from a directory listing (:func:`_stat_by_listing`).
     """
-    try:
-        stat = path.stat()
-        size, modified = int(stat.st_size), float(stat.st_mtime)
-    except OSError:
-        # A file that vanished between the folder listing and now is still a
-        # legitimate batch member - it will fail when it is read, with a
-        # message that says so, rather than being silently dropped here.
-        size, modified = 0, 0.0
+    if known is not None:
+        size, modified = known
+    else:
+        try:
+            stat = path.stat()
+            size, modified = int(stat.st_size), float(stat.st_mtime)
+        except OSError:
+            # A file that vanished between the folder listing and now is still
+            # a legitimate batch member - it will fail when it is read, with a
+            # message that says so, rather than being silently dropped here.
+            size, modified = 0, 0.0
     return BatchScan(
         batch_id=batch_id,
         batch_index=index,
@@ -479,11 +526,12 @@ def add_scans_to_batch(
         )
         index = int(highest) + 1 if highest is not None else 0
         added = 0
+        listed = _stat_by_listing(newcomers)
         for path in paths:
             if str(path) in known:
                 continue
             known.add(str(path))
-            session.add(_scan_row(batch_id, index, path))
+            session.add(_scan_row(batch_id, index, path, listed.get(str(path))))
             index += 1
             added += 1
         if added:

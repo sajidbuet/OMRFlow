@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -85,7 +85,7 @@ from omr_scanner.gui.scan.table_model import (
     ScanEntry,
     ScanTableModel,
 )
-from omr_scanner.gui.scan.worker import BatchWorker, PreviewWorker
+from omr_scanner.gui.scan.worker import BatchWorker, PreviewWorker, ScanCollectWorker
 from omr_scanner.gui.ui_scale import (
     add_scaled_spacing,
     scale_layout,
@@ -112,6 +112,7 @@ from omr_scanner.services import (
     add_scans_to_batch,
     check_compatibility,
     collect_scan_files,
+    collect_scan_files_resolved,
     completed_results,
     coordinator,
     count_conflicts,
@@ -331,6 +332,10 @@ class ScanPage(WorkflowPage):
         self._operator = ""
         """Who is working - recorded on scan-session and batch lifecycle events."""
         self._worker: BatchWorker | None = None
+        self._collector: ScanCollectWorker | None = None
+        """The Add Folder / Add Scans walk in progress, if any."""
+        self._resolved_paths: dict[Path, Path] = {}
+        """Scan path -> resolved path, so a later add need not resolve the list again."""
         self._coordinator_lease: coordinator.CoordinatorLease | None = None
         self._announced_processing = False
         """Last value :attr:`processing_changed` reported - see
@@ -350,6 +355,10 @@ class ScanPage(WorkflowPage):
         # times a second rather than once per completed sheet.
         self._dirty_rows: set[int] = set()
         self._last_snapshot = ProgressSnapshot()
+        self._stage_text = ""
+        """What the run is doing between sheets (worker ``stage`` signal); ``""`` while reading."""
+        self._run_reading = False
+        """Whether this run's panel has shown a finished sheet yet."""
         self._final_report: BatchReport | None = None
         self._batch_started_at = ""
         self._run_persisted = False
@@ -577,6 +586,14 @@ class ScanPage(WorkflowPage):
         process_layout.addWidget(self.workers_label)
         add_scaled_spacing(process_layout, 4)
 
+        # Above the buttons, not below them: on a laptop the bottom of this
+        # column is scrolled out of view, and the first thing Process All
+        # does - register the batch, fingerprint the files, start the worker
+        # processes - takes long enough that it must be visible at once.
+        self._progress_panel = self._build_progress_panel()
+        process_layout.addWidget(self._progress_panel)
+        add_scaled_spacing(process_layout, 4)
+
         self.process_all_button = QPushButton(load_icon("scan-line"), "Process All")
         self.process_all_button.setObjectName("processAllButton")
         self.process_all_button.clicked.connect(self.process_all)
@@ -644,8 +661,6 @@ class ScanPage(WorkflowPage):
             "resumed instead of restarted."
         )
         process_layout.addWidget(self.batch_state_label)
-
-        process_layout.addWidget(self._build_progress_panel())
         layout.addWidget(process_box)
 
         # -- Output ----------------------------------------------------
@@ -1871,7 +1886,7 @@ class ScanPage(WorkflowPage):
             self, "Add scans", str(self._default_scan_dir()), patterns
         )
         if paths:
-            self.add_scan_paths([Path(item) for item in paths])
+            self._collect_in_background([Path(item) for item in paths])
 
     def _prompt_add_folder(self) -> None:
         """Ask for a folder, then add every supported image inside it."""
@@ -1879,7 +1894,49 @@ class ScanPage(WorkflowPage):
             self, "Add a folder of scans", str(self._default_scan_dir())
         )
         if directory:
-            self.add_scan_paths([Path(directory)])
+            self._collect_in_background([Path(directory)])
+
+    def _collect_in_background(self, selection: Sequence[Path]) -> bool:
+        """Find the selection's scan files on a worker thread, then add them.
+
+        The dialogs use this; :meth:`add_scan_paths` stays synchronous for
+        callers that need the list filled before they continue. While the walk
+        runs, the panel says so with a busy bar and the list's controls are
+        disabled - a second Add Folder, or Process All on a list about to
+        change, would only confuse.
+        """
+        if self._collector is not None and self._collector.isRunning():
+            return False
+        if self._worker is not None and self._worker.isRunning():
+            return False
+        names = ", ".join(path.name or str(path) for path in selection[:1])
+        more = f" and {len(selection) - 1} more" if len(selection) > 1 else ""
+        self.progress_bar.setRange(0, 0)
+        self.progress_label.setText(f"Reading {names}{more} for scan images...")
+        collector = ScanCollectWorker(selection, self)
+        collector.ready.connect(self._on_collected)
+        collector.failed.connect(self._on_collect_failed)
+        collector.finished.connect(collector.deleteLater)
+        self._collector = collector
+        collector.start()
+        self._refresh_controls()
+        return True
+
+    def _on_collected(self, found: Sequence[tuple[Path, Path]]) -> None:
+        """Adopt a finished background walk. Runs on the GUI thread."""
+        self._collector = None
+        self.progress_label.setText(f"Adding {format_count(len(found))} scan(s) to the list...")
+        self._add_collected(found)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+
+    def _on_collect_failed(self, message: str) -> None:
+        """Report a selection that could not be read. Runs on the GUI thread."""
+        self._collector = None
+        self.progress_bar.setRange(0, 100)
+        self.progress_label.setText(f"Could not read the selected scans: {message}")
+        _LOGGER.warning("Adding scans failed: %s", message)
+        self._refresh_controls()
 
     def add_scan_paths(self, selection: Sequence[Path]) -> int:
         """Add files and/or folders to the scan list.
@@ -1898,17 +1955,29 @@ class ScanPage(WorkflowPage):
         # `repaint()` rather than `processEvents()`: this paints one label
         # synchronously without re-entering the event loop, so no stray click
         # can arrive in the middle of rebuilding the list.
-        self.progress_label.setText("Preparing batch...")
+        self.progress_label.setText("Reading the selection for scan images...")
         self.progress_label.repaint()
 
-        known = {entry.path.resolve() for entry in self.state.entries}
-        added = 0
         # Only the paths are collected here - never the images. Ten thousand
         # scans is ten thousand short strings, which is the difference between
         # a batch that starts instantly and one that runs the machine out of
         # memory before it reads anything.
-        for path in collect_scan_files(selection):
-            resolved = path.resolve()
+        return self._add_collected(collect_scan_files_resolved(selection))
+
+    def _resolved(self, path: Path) -> Path:
+        """``path.resolve()``, remembered: one system call per scan per session."""
+        found = self._resolved_paths.get(path)
+        if found is None:
+            found = path.resolve()
+            self._resolved_paths[path] = found
+        return found
+
+    def _add_collected(self, collected: Sequence[tuple[Path, Path]]) -> int:
+        """Append already-found ``(path, resolved)`` scans not yet in the list."""
+        known = {self._resolved(entry.path) for entry in self.state.entries}
+        added = 0
+        for path, resolved in collected:
+            self._resolved_paths.setdefault(path, resolved)
             if resolved in known:
                 continue
             known.add(resolved)
@@ -1932,6 +2001,10 @@ class ScanPage(WorkflowPage):
         self._preview_cache.clear()
         self._final_report = None
         self._last_snapshot = ProgressSnapshot()
+        self._stage_text = ""
+        """What the run is doing between sheets (worker ``stage`` signal); ``""`` while reading."""
+        self._run_reading = False
+        """Whether this run's panel has shown a finished sheet yet."""
         self._rebuild_scan_table()
         self.preview.clear()
         self._show_result(None)
@@ -2235,6 +2308,10 @@ class ScanPage(WorkflowPage):
         # while that happens looks like a stalled run rather than a starting
         # one.
         self._show_preparing(len(paths))
+        self._stage_text = ""
+        self._run_reading = False
+        if self.database is not None:
+            self._show_stage(f"Registering {format_count(len(paths))} scan(s) in the project...")
 
         database = self.database
         if database is not None:
@@ -2311,6 +2388,8 @@ class ScanPage(WorkflowPage):
         worker.duplicates_linked.connect(self._on_duplicates_linked)
         worker.finished_report.connect(self._on_batch_finished)
         worker.failed.connect(self._on_batch_failed)
+        worker.stage.connect(self._on_stage)
+        worker.finishing.connect(self._on_finishing)
         self._worker = worker
         try:
             worker.start()
@@ -2325,8 +2404,12 @@ class ScanPage(WorkflowPage):
         return True
 
     def _show_preparing(self, total: int) -> None:
-        """Put the panel into its "counting the work" state."""
-        self.progress_bar.setRange(0, max(total, 1))
+        """Put the panel into its "counting the work" state.
+
+        The bar is a busy indicator, not 0%: nothing has been read, but the
+        run is doing something, and a bar sitting at 0% looks like a hang.
+        """
+        self.progress_bar.setRange(0, 0)
         self.progress_bar.setValue(0)
         self.progress_bar.setFormat("%p%")
         self.progress_label.setText("Preparing batch...")
@@ -2334,6 +2417,39 @@ class ScanPage(WorkflowPage):
         self.progress_timing_label.setText("Elapsed --:-- · Remaining Calculating...")
         self.progress_rate_label.setText("Speed --")
         self.progress_outcome_label.setText("")
+
+    def _show_stage(self, text: str) -> None:
+        """Say what the run is doing, and get it on screen now.
+
+        Called before work that runs on the GUI thread (registering the batch),
+        where the next event-loop pass would come too late to paint it. Only
+        pending layout requests are delivered - no input, no timers - so
+        nothing can re-enter the page while the panel is repainted.
+        """
+        self.progress_label.setText(text)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        self._progress_panel.repaint()
+
+    def _on_stage(self, text: str) -> None:
+        """Adopt the worker's current start-up stage. Runs on the GUI thread.
+
+        Ignored once the panel has shown a finished sheet: the refresh timer
+        reads the counters directly, so sheets can be seen finishing before a
+        queued start-up message is delivered.
+        """
+        if self._run_reading:
+            return
+        self._stage_text = text
+        if text:
+            self.progress_label.setText(text)
+            _LOGGER.info("Batch stage: %s", text)
+
+    def _on_finishing(self, text: str) -> None:
+        """Say what the run is doing after its last sheet. Runs on the GUI thread."""
+        self._run_reading = True
+        self._stage_text = text
+        self.progress_label.setText(text)
+        _LOGGER.info("Batch stage: %s", text)
 
     def cancel_processing(self) -> None:
         """Ask a running batch to stop after the sheets being read.
@@ -2426,7 +2542,23 @@ class ScanPage(WorkflowPage):
         total = snapshot.total
         completed = snapshot.completed
 
-        if total > 0:
+        reading = completed > 0 or snapshot.in_flight > 0
+        if reading and not self._run_reading:
+            # The counters are read directly, so a finished sheet can show up
+            # here before the worker's queued "start-up is over" signal does.
+            # A start-up stage must not outlive the first sheet either way.
+            self._run_reading = True
+            self._stage_text = ""
+        # The label before the bar: anything watching the bar's value sees the
+        # sentence that goes with it, not the previous stage's.
+        if snapshot.state is BatchState.PROCESSING:
+            self.progress_label.setText(self._stage_text or "Processing OMR scans...")
+        if total > 0 and self._stage_text and not reading:
+            # Still fingerprinting or starting workers: busy, not 0%.
+            if self.progress_bar.maximum() != 0:
+                self.progress_bar.setRange(0, 0)
+            self.progress_counts_label.setText(f"0 / {format_count(total)} processed")
+        elif total > 0:
             if self.progress_bar.maximum() != total:
                 self.progress_bar.setRange(0, total)
             self.progress_bar.setValue(completed)
@@ -2443,8 +2575,6 @@ class ScanPage(WorkflowPage):
                 f"{format_count(completed)} / {format_count(total)} processed{saving}"
             )
 
-        if snapshot.state is BatchState.PROCESSING:
-            self.progress_label.setText("Processing OMR scans...")
 
         if snapshot.state in (BatchState.CANCELLING, BatchState.CANCELLED):
             remaining = "Cancelling..."
@@ -2478,26 +2608,34 @@ class ScanPage(WorkflowPage):
             # arriving late.
             return
         self._refresh_timer.stop()
-        snapshot = self._worker.progress_snapshot() if self._worker is not None else None
-        persistence_failure = (
-            self._worker.persistence_failure if self._worker is not None else ""
-        )
+        worker = self._worker
+        snapshot = worker.progress_snapshot()
+        persistence_failure = worker.persistence_failure
         self._flush_dirty_rows()
         self._worker = None
         self._final_report = report
+        self._stage_text = ""
+        # The run's last counts first, then the summary: a run short enough to
+        # finish between two timer ticks still shows the progress it made.
+        self._render_progress(snapshot)
 
         # Every sheet's own conflicts committed with its result. What is left
         # is the batch-scope review state, and it is completed *before* the
         # batch leaves `running` (ADR-0006): a crash in between leaves a
-        # running batch, which the next open repairs.
+        # running batch, which the next open repairs. A run with a recorder
+        # completed it on the worker thread already; only a run without one
+        # (its batch could not be marked running) still does it here.
         hooks = self.run_hooks
         batch_id = self.state.batch_id
-        if hooks is not None:
-            hooks.run_recognised(batch_id)
         try:
-            self._generate_conflicts(report)
-            if hooks is not None:
-                hooks.review_state_completed(batch_id)
+            if worker.review_state_completed:
+                self._adopt_review_state(worker)
+            else:
+                if hooks is not None:
+                    hooks.run_recognised(batch_id)
+                self._generate_conflicts(report)
+                if hooks is not None:
+                    hooks.review_state_completed(batch_id)
             self._settle_batch_state(report)
         finally:
             # Settled (or failed trying): the project is free for the next
@@ -2594,6 +2732,27 @@ class ScanPage(WorkflowPage):
             counts.total,
             counts.unresolved,
             duplicates,
+        )
+        self._refresh_conflict_label(counts)
+
+    def _adopt_review_state(self, worker: BatchWorker) -> None:
+        """Report the batch-scope review pass the worker thread completed."""
+        batch_id = self.state.batch_id
+        if self.database is None or batch_id is None:
+            self.conflict_label.setText("")
+            return
+        if worker.review_state_failed:
+            self.conflict_label.setText(
+                "⚠ The review queue could not be written. Results are still saved."
+            )
+            return
+        counts = count_conflicts(self.database, batch_id)
+        _LOGGER.info(
+            "Batch %s conflict detection: %d total, %d unresolved, %d duplicate id(s)",
+            batch_id,
+            counts.total,
+            counts.unresolved,
+            worker.review_duplicates,
         )
         self._refresh_conflict_label(counts)
 
@@ -2735,7 +2894,9 @@ class ScanPage(WorkflowPage):
         """
         self._refresh_timer.stop()
         self._worker = None
+        self._stage_text = ""
         self._release_coordinator()
+        self.progress_bar.setRange(0, 100)
         self.progress_label.setText("Unable to start batch processing.")
         self.progress_timing_label.setText(message)
         self.cancel_button.setText("Cancel Processing")
@@ -3432,11 +3593,14 @@ class ScanPage(WorkflowPage):
         self._announce_processing(running)
         has_results = any(entry.processed is not None for entry in self.state.entries)
 
-        self.add_scans_button.setEnabled(has_template and not running)
-        self.add_folder_button.setEnabled(has_template and not running)
-        self.clear_scans_button.setEnabled(has_scans and not running)
-        self.process_all_button.setEnabled(has_template and has_scans and not running)
-        self.process_selected_button.setEnabled(has_template and has_scans and not running)
+        # Finding files for Add Folder: the list is about to change.
+        collecting = self._collector is not None and self._collector.isRunning()
+        idle = not running and not collecting
+        self.add_scans_button.setEnabled(has_template and idle)
+        self.add_folder_button.setEnabled(has_template and idle)
+        self.clear_scans_button.setEnabled(has_scans and idle)
+        self.process_all_button.setEnabled(has_template and has_scans and idle)
+        self.process_selected_button.setEnabled(has_template and has_scans and idle)
         self.reprocess_button.setEnabled(has_template and has_results and not running)
         # Resume and retry act on the *stored* batch, so they need a project
         # and something actually left to do - not merely a non-empty list.
@@ -3556,6 +3720,11 @@ class ScanPage(WorkflowPage):
             self._release_coordinator()
         if self._preview_worker is not None and self._preview_worker.isRunning():
             self._preview_worker.wait(WORKER_SHUTDOWN_TIMEOUT_MS)
+        if self._collector is not None and self._collector.isRunning():
+            # Only a folder listing; its result is discarded with the page.
+            self._collector.ready.disconnect()
+            self._collector.wait(WORKER_SHUTDOWN_TIMEOUT_MS)
+            self._collector = None
         for preview in self._preview_workers:
             if preview.isRunning():
                 preview.wait(WORKER_SHUTDOWN_TIMEOUT_MS)

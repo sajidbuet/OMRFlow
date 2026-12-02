@@ -264,6 +264,7 @@ from omr_scanner.services.scan_export import (
 from omr_scanner.services.scan_import import (
     SUPPORTED_SCAN_SUFFIXES,
     collect_scan_files,
+    collect_scan_files_resolved,
     is_supported_scan,
     natural_sort_key,
 )
@@ -365,6 +366,7 @@ __all__ = [
     "categorise_error",
     "check_compatibility",
     "collect_scan_files",
+    "collect_scan_files_resolved",
     "completed_results",
     "correct_field",
     "correct_value",
