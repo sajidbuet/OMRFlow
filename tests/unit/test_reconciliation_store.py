@@ -412,6 +412,25 @@ class TestStoredClassification:
         assert len(unresolved) == 1
         assert unresolved[0].scripts[0].script.identifier_unresolved is True
 
+    def test_unread_identifiers_sharing_a_partial_read_store_separately(
+        self, database, roster_id
+    ):
+        # Field regression: several sheets with an unreadable roll were all
+        # read as "????????", and the second one hit the entry table's
+        # unique key, failing the whole reconciliation with DatabaseError.
+        batch = make_batch(
+            database,
+            [("u1.png", "????????"), ("u2.png", "????????"), ("u3.png", "????????")],
+            unread={"u1.png", "u2.png", "u3.png"},
+        )
+        reconciliation_store.reconcile_batch(database, roster_id, batch)
+        unresolved = [
+            e
+            for e in reconciliation_store.list_entries(database, roster_id, batch)
+            if e.status is ReconciliationStatus.UNRESOLVED_CANDIDATE_ID
+        ]
+        assert len(unresolved) == 3
+
     def test_filters_narrow_the_query(self, database, reconciled):
         roster_id, batch_id = reconciled
         found = reconciliation_store.list_entries(

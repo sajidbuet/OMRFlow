@@ -1415,10 +1415,15 @@ def _entry_key(entry: ReconciliationEntry, order: int) -> str:
     because a script arrived is keyed by its first scan id, so two scripts read
     as the same unknown number share one entry while two genuinely separate
     problems stay separate.
+
+    An entry whose ID is still unread holds one sheet, and its shown ID is the
+    partial read (often all ``?``), which many sheets share - so it is keyed by
+    its scan id, never by that read.
     """
     if entry.is_registered:
         return f"c:{entry.candidate_id}"
-    if entry.candidate_id:
+    unread = ReconciliationIssue.UNRESOLVED_CANDIDATE_ID in entry.issues
+    if entry.candidate_id and not unread:
         return f"u:{entry.candidate_id}"
     return f"s:{entry.scripts[0].script.scan_id}" if entry.scripts else f"x:{order}"
 
