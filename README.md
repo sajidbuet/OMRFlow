@@ -222,9 +222,11 @@ If OMRFlow is useful in your work, please consider citing it using the
 
 ## Development status
 
-**Current release: `0.1.1-alpha.1`** — published 2026-12-01 as a GitHub
-[pre-release](https://github.com/sajidbuet/OMRFlow/releases/tag/v0.1.1-alpha.0)
-(tag at `b07d389`, unsigned, with owner waivers: SMB not supported).
+**Current release: `0.1.1-alpha.1`** — published 2026-12-02 as a GitHub
+[pre-release](https://github.com/sajidbuet/OMRFlow/releases/tag/v0.1.1-alpha.1)
+(tag at `2a84d7a`, unsigned). It adds opt-in exam-day evidence collection
+(tested, not yet used in a real exam) to `0.1.1-alpha.0`, whose owner waivers
+still apply (SMB not supported).
 
 `v0.1.1-alpha.0` delivers scan sessions made of finite batches (one scanner
 or many, finite imports or continuous watched folders, later rescans),

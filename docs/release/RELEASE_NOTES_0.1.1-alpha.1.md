@@ -78,8 +78,13 @@ openable in `0.1.1-alpha.0`.
 certutil -hashfile OMRFlow-0.1.1-alpha.1-Setup-x64.exe SHA256
 ```
 
-Compare the result with `SHA256SUMS.txt`. If they differ, **do not install
-it** - download it again.
+Expected SHA-256 (also in `SHA256SUMS.txt`):
+
+```text
+c0ccf4f4c95a71667f07b5cadc6e76aa6c9e67a85df035d896d003d4b83dc160
+```
+
+If they differ, **do not install it** - download it again.
 
 ## Reporting problems
 

@@ -40,6 +40,23 @@ Update this file at the end of every phase.
   committed as it is made. Duplicate and blank codes are refused with a message
   naming the conflict; an existing set is never overwritten.
 
+### `0.1.1-alpha.1` exam-day evidence collection (2026-12-02)
+
+- **Released:** published 2026-12-02 as a GitHub pre-release by the release
+  workflow (run 46748471586; every job green on Windows and Ubuntu). Tag at
+  `2a84d7a`. Installer `OMRFlow-0.1.1-alpha.1-Setup-x64.exe`, SHA-256
+  `c0ccf4f4c95a71667f07b5cadc6e76aa6c9e67a85df035d896d003d4b83dc160`,
+  **unsigned**; the downloaded file matches `SHA256SUMS.txt`. Local full suite
+  before tagging: 7,303 passed, 51 skipped.
+- **What:** opt-in evidence collection (File > Settings): DEBUG logs,
+  recognition images, run telemetry, an activity log (names and counts only),
+  Resolve *Flag Sheet...* notes, Tools > *Operator Report...* and Tools >
+  *Export Evidence Package...* (ZIP or folder with `manifest.json` SHA-256s and
+  `SUMMARY.md`). All data lives in `<project>/evidence/`; no database
+  migration.
+- **Status:** tested (17 unit, 10 GUI tests, scripted end-to-end export) -
+  **not operator-validated**; first real use is the next exam.
+
 ### `0.1.1-alpha.0` release decision and antivirus hardening (2026-12-01)
 
 - **Released:** published 2026-12-01 as a GitHub pre-release by the release
