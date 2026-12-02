@@ -1,7 +1,8 @@
 """What the attendance workers write to the log when the database refuses.
 
 Scope:
-    :func:`omr_scanner.gui.attendance.worker.loggable_cause`.
+    :func:`omr_scanner.services.error_details.loggable_cause`, as the
+    attendance workers use it.
 
 Why:
     A reconciliation failure was logged as only ``DatabaseError``, which gave
@@ -22,7 +23,7 @@ from sqlalchemy import text
 
 from omr_scanner.database import open_project_database
 from omr_scanner.errors import DatabaseError
-from omr_scanner.gui.attendance.worker import loggable_cause
+from omr_scanner.services.error_details import loggable_cause
 
 if TYPE_CHECKING:
     from pathlib import Path
