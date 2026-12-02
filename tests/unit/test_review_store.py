@@ -597,6 +597,40 @@ class TestTransactionalCorrections:
 
 
 class TestQueueReads:
+    def test_the_queue_can_be_ordered_by_student_id(self, database, template, batch):
+        # Sheets by the identifier read from them, ascending, those without one
+        # last - and still sheet by sheet.
+        from sqlalchemy import update
+
+        from omr_scanner.database.models import BatchScan
+
+        batch_id, ids = batch
+        for index, scan_id in enumerate(ids):
+            review_store.sync_conflicts(
+                database,
+                batch_id=batch_id,
+                scan_id=scan_id,
+                result=result_with_disputed_digit(Path(f"sheet_{index}.png")),
+                template=template,
+            )
+        read = {ids[0]: "14000900", ids[1]: "", ids[2]: "14000100"}
+        with database.session() as session:
+            for scan_id, value in read.items():
+                session.execute(
+                    update(BatchScan)
+                    .where(BatchScan.scan_id == scan_id)
+                    .values(identifier_value=value)
+                )
+
+        by_id = review_store.list_conflicts(
+            database,
+            batch_id,
+            filters=review_store.ConflictFilter(order=review_store.ConflictOrder.STUDENT_ID),
+        )
+        assert [item.scan_id for item in by_id] == [ids[2], ids[0], ids[1]]
+        default = review_store.list_conflicts(database, batch_id)
+        assert sorted(item.scan_id for item in default) == sorted(ids)
+
     def test_filtering_by_state(self, database, template, batch):
         batch_id, ids = batch
         for index, scan_id in enumerate(ids):

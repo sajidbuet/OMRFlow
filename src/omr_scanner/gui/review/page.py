@@ -155,6 +155,7 @@ from omr_scanner.gui.ui_scale import scale_layout, scale_widget, set_floor, set_
 from omr_scanner.services import (
     BatchSummary,
     ConflictFilter,
+    ConflictOrder,
     ConflictRecord,
     FieldEdit,
     FieldShape,
@@ -323,6 +324,10 @@ FILTER_FILES = "Files awaiting decision"
 phase 8): release, read again or dismiss each - the intake service's options."""
 
 FILTER_SHEETS = "All processed sheets"
+ORDER_WORST_FIRST = "Worst first"
+ORDER_STUDENT_ID = "Student ID"
+ID_COLUMN = 1
+"""The queue column holding the Student ID read from the sheet."""
 """The inspection view: every read sheet of the batch, conflict or not.
 
 The way to a sheet recognition had no doubt about, so it can be rejected when
@@ -672,7 +677,24 @@ class ResolvePage(WorkflowPage):
         # would re-run a filtered query over thousands of rows on every letter.
         self.search_box.editingFinished.connect(self.refresh_queue)
         self.search_box.returnPressed.connect(self.refresh_queue)
-        layout.addWidget(self.search_box)
+        search_row = QHBoxLayout()
+        search_row.setContentsMargins(0, 0, 0, 0)
+        scale_layout(search_row, spacing=Spacing.XS)
+        search_row.addWidget(self.search_box, stretch=1)
+        search_row.addWidget(QLabel("Sort"))
+        # Which sheets come first. The queue stays sheet by sheet either way;
+        # by Student ID is for working through a pile of paper in roll order.
+        self.order_combo = QComboBox()
+        self.order_combo.setObjectName("conflictOrderCombo")
+        self.order_combo.addItem(ORDER_WORST_FIRST, userData=ConflictOrder.WORST_SHEET_FIRST.value)
+        self.order_combo.addItem(ORDER_STUDENT_ID, userData=ConflictOrder.STUDENT_ID.value)
+        self.order_combo.setToolTip(
+            "Worst sheet first, or by the Student ID read from each sheet (sheets "
+            "without one last). Clicking the Student ID column header switches too."
+        )
+        self.order_combo.currentIndexChanged.connect(self._on_order_changed)
+        search_row.addWidget(self.order_combo)
+        layout.addLayout(search_row)
 
         # Four columns, not five. "Field" and "Conflict" were two narrow
         # columns whose text was elided in both - "Student ID - ..." beside
@@ -716,6 +738,7 @@ class ResolvePage(WorkflowPage):
         header.setStretchLastSection(False)
         header.setMinimumSectionSize(QUEUE_MIN_SECTION_PX)
         self.queue_table.itemSelectionChanged.connect(self._on_queue_selection_changed)
+        header.sectionClicked.connect(self._on_queue_header_clicked)
         # Right-click a row: copy the scan's file name or path, or show it in
         # Explorer - to find the paper sheet, rescan it, or send it on.
         self.queue_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -1708,6 +1731,41 @@ class ResolvePage(WorkflowPage):
     # ------------------------------------------------------------------
     # Queue
     # ------------------------------------------------------------------
+    def conflict_order(self) -> ConflictOrder:
+        """The order the queue is listed in."""
+        return ConflictOrder(self.order_combo.currentData())
+
+    def set_conflict_order(self, order: ConflictOrder) -> None:
+        """List the queue in ``order`` (re-reads it when that changes the order)."""
+        index = self.order_combo.findData(order.value)
+        if index >= 0:
+            self.order_combo.setCurrentIndex(index)
+
+    def _on_order_changed(self) -> None:
+        """Show the order on the header, then re-read the queue in it."""
+        header = self.queue_table.horizontalHeader()
+        by_id = self.conflict_order() is ConflictOrder.STUDENT_ID
+        header.setSortIndicatorShown(by_id)
+        if by_id:
+            header.setSortIndicator(ID_COLUMN, Qt.SortOrder.AscendingOrder)
+        self.refresh_queue()
+
+    def _on_queue_header_clicked(self, column: int) -> None:
+        """Clicking *Student ID* toggles between that order and worst-first."""
+        if column != ID_COLUMN or not self._conflict_view():
+            return
+        self.set_conflict_order(
+            ConflictOrder.WORST_SHEET_FIRST
+            if self.conflict_order() is ConflictOrder.STUDENT_ID
+            else ConflictOrder.STUDENT_ID
+        )
+
+    def _conflict_view(self) -> bool:
+        """Whether the queue is listing conflicts (not sheets, rescans or files)."""
+        return not (
+            self.rescan_mode or self.sheets_mode or self.suggestions_mode or self.files_mode
+        )
+
     def _current_filter(self) -> ConflictFilter:
         """Build the filter the controls currently describe."""
         states = _STATE_FILTERS.get(self.state_filter.currentText(), ())
@@ -1733,6 +1791,7 @@ class ResolvePage(WorkflowPage):
             search=self.search_box.text().strip(),
             include_withdrawn=self.state_filter.currentText() == FILTER_WITHDRAWN,
             batch_ids=batch_ids,
+            order=self.conflict_order(),
         )
 
     def _fill_batch_filter(self) -> None:

@@ -68,11 +68,12 @@ import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 from uuid import uuid4
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 
 from omr_scanner.database.models import AuditEvent, BatchScan, ReviewConflict, ScanRejection
 from omr_scanner.domain.review import (
@@ -2774,6 +2775,17 @@ def effective_values_for_scan(
 # ----------------------------------------------------------------------
 # Queue reads
 # ----------------------------------------------------------------------
+class ConflictOrder(StrEnum):
+    """How the Resolve queue is ordered. Always sheet by sheet; this picks the sheet order."""
+
+    WORST_SHEET_FIRST = "worst_sheet_first"
+    """The sheets in most trouble first - the working default."""
+
+    STUDENT_ID = "student_id"
+    """By the Student ID read from the sheet, ascending; sheets without one last.
+    For working through a pile of paper sorted by roll number."""
+
+
 @dataclass(frozen=True, slots=True)
 class ConflictFilter:
     """What subset of a batch's conflicts a queue should show.
@@ -2794,6 +2806,9 @@ class ConflictFilter:
             into these batches (0.1.1 phase 4). Narrows what is listed and
             nothing else - the queue's scope stays the session, and a
             duplicate-ID group still spans every batch it spans.
+        order: Which sheets come first (:class:`ConflictOrder`). Not a filter,
+            but carried with one so every reader of the queue - the page and
+            its live refresh - lists it the same way.
     """
 
     states: tuple[ConflictState, ...] = ()
@@ -2803,6 +2818,7 @@ class ConflictFilter:
     include_withdrawn: bool = False
     include_rejected: bool = False
     batch_ids: tuple[str, ...] = ()
+    order: ConflictOrder = ConflictOrder.WORST_SHEET_FIRST
 
 
 def _scope(database: ProjectDatabase, batch_id: str, column: Any, scan_column: Any) -> Any:
@@ -2901,8 +2917,15 @@ def list_conflicts(
         sheet_severity = func.max(ReviewConflict.severity).over(
             partition_by=ReviewConflict.scan_id
         )
+        if rules.order is ConflictOrder.STUDENT_ID:
+            # Still sheet-major - the identifier is the sheet's - with sheets
+            # that read no identifier at the end rather than the top.
+            identifier = func.coalesce(BatchScan.identifier_value, "")
+            sheet_keys: tuple[Any, ...] = (case((identifier == "", 1), else_=0), identifier)
+        else:
+            sheet_keys = (sheet_severity.desc(),)
         statement = statement.order_by(
-            sheet_severity.desc(),
+            *sheet_keys,
             ReviewConflict.scan_id,
             ReviewConflict.severity.desc(),
             ReviewConflict.zone_id,
@@ -3725,6 +3748,7 @@ __all__ = [
     "UNDO_SEARCH_LIMIT",
     "AuditRecord",
     "ConflictFilter",
+    "ConflictOrder",
     "ConflictRecord",
     "FieldEdit",
     "ReviewError",

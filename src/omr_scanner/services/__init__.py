@@ -218,6 +218,7 @@ from omr_scanner.services.reconciliation_store import ReconciliationError
 from omr_scanner.services.review_store import (
     AuditRecord,
     ConflictFilter,
+    ConflictOrder,
     ConflictRecord,
     EffectiveIdentifier,
     FieldEdit,
@@ -312,6 +313,7 @@ __all__ = [
     "ColumnMapping",
     "CompatibilityVerdict",
     "ConflictFilter",
+    "ConflictOrder",
     "ConflictPolicy",
     "ConflictRecord",
     "DecodedImage",

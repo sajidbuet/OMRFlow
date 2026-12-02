@@ -398,6 +398,31 @@ class TestQueue:
         else:
             assert len(launched) == 1
 
+    def test_the_queue_can_be_sorted_by_student_id(self, page: ResolvePage):
+        from omr_scanner.services import ConflictOrder
+
+        page.state_filter.setCurrentText(FILTER_ALL)
+        page.order_combo.setCurrentText("Student ID")
+        assert page.conflict_order() is ConflictOrder.STUDENT_ID
+        ids = [item.identifier_value for item in page.state.conflicts]
+        filled = [value for value in ids if value]
+        assert filled == sorted(filled)
+        assert ids[: len(filled)] == filled  # sheets without an ID come last
+        header = page.queue_table.horizontalHeader()
+        assert header.isSortIndicatorShown()
+
+    def test_clicking_the_student_id_header_toggles_the_order(self, page: ResolvePage):
+        from omr_scanner.services import ConflictOrder
+
+        header = page.queue_table.horizontalHeader()
+        header.sectionClicked.emit(1)
+        assert page.conflict_order() is ConflictOrder.STUDENT_ID
+        header.sectionClicked.emit(1)
+        assert page.conflict_order() is ConflictOrder.WORST_SHEET_FIRST
+        assert not header.isSortIndicatorShown()
+        header.sectionClicked.emit(0)  # other columns do not sort
+        assert page.conflict_order() is ConflictOrder.WORST_SHEET_FIRST
+
     def test_no_menu_below_the_last_row(self, page: ResolvePage):
         assert page.queue_context_menu(-1) is None
         assert page.queue_context_menu(len(page.state.conflicts)) is None
