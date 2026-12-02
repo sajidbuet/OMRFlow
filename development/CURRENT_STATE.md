@@ -54,8 +54,17 @@ Update this file at the end of every phase.
   *Export Evidence Package...* (ZIP or folder with `manifest.json` SHA-256s and
   `SUMMARY.md`). All data lives in `<project>/evidence/`; no database
   migration.
-- **Status:** tested (17 unit, 10 GUI tests, scripted end-to-end export) -
-  **not operator-validated**; first real use is the next exam.
+- **Installed build:** the published installer installed silently in place
+  over `0.1.1-alpha.0` (per-user). The installed `OMRFlow.exe`
+  (`0.1.1-alpha.1+2a84d7a`), driven by UI Automation and keystrokes with
+  `OMRFLOW_CONFIG_DIR`/`OMRFLOW_LOG_DIR` in a scratch folder, opened a copy of
+  the scripted test project and ran Tools > *Export Evidence Package...*: a
+  ZIP of 49 files (5.3 MB) with `SUMMARY.md`, `README-CONFIDENTIAL.txt`, the
+  project copy, scans, logs and operator data; every file matched its
+  `manifest.json` SHA-256; the activity log recorded the installed run.
+- **Status:** tested (17 unit, 10 GUI tests, scripted end-to-end export, one
+  installed-build export) - **not operator-validated**; first real use is the
+  next exam.
 
 ### `0.1.1-alpha.0` release decision and antivirus hardening (2026-12-01)
 
