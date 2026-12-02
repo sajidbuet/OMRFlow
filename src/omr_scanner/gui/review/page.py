@@ -42,13 +42,14 @@ from __future__ import annotations
 import contextlib
 import html
 import logging
+import sys
 import time
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, cast
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -69,6 +70,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -105,6 +107,7 @@ from omr_scanner.domain.scan_quality import issue_label
 from omr_scanner.domain.scan_sessions import ScanSessionState
 from omr_scanner.errors import OMRScannerError
 from omr_scanner.gui.error_reporting import report_error
+from omr_scanner.gui.file_actions import copy_text, reveal_in_file_manager
 from omr_scanner.gui.icons import load_icon
 from omr_scanner.gui.pages.base_page import WorkflowPage
 from omr_scanner.gui.review.history_dialog import HistoryDialog
@@ -713,6 +716,10 @@ class ResolvePage(WorkflowPage):
         header.setStretchLastSection(False)
         header.setMinimumSectionSize(QUEUE_MIN_SECTION_PX)
         self.queue_table.itemSelectionChanged.connect(self._on_queue_selection_changed)
+        # Right-click a row: copy the scan's file name or path, or show it in
+        # Explorer - to find the paper sheet, rescan it, or send it on.
+        self.queue_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.queue_table.customContextMenuRequested.connect(self._on_queue_context_menu)
         layout.addWidget(self.queue_table, stretch=1)
 
         # Two lines, not six. The counters an operator watches go on the first;
@@ -2060,6 +2067,56 @@ class ResolvePage(WorkflowPage):
             if breakdown
             else ""
         )
+
+    def source_path_at_row(self, row: int) -> Path | None:
+        """The scan file behind queue row ``row``, in whichever view is showing."""
+        database = self.database
+        if database is None or row < 0:
+            return None
+        if self.files_mode:
+            files = self.state.pending_files
+            return Path(files[row].absolute_path) if row < len(files) else None
+        if self.suggestions_mode:
+            scan_ids = [item.scan_id for item in self.state.suggestions]
+        elif self.rescan_mode:
+            scan_ids = [item.scan_id for item in self.state.rescan_cases]
+        elif self.sheets_mode:
+            scan_ids = [item.scan_id for item in self.state.sheet_rows]
+        else:
+            scan_ids = [item.scan_id for item in self.state.conflicts]
+        if row >= len(scan_ids):
+            return None
+        source = scan_source_path(database, scan_ids[row])
+        return Path(source) if source else None
+
+    def queue_context_menu(self, row: int) -> QMenu | None:
+        """The right-click menu for queue row ``row``; ``None`` for no scan file."""
+        path = self.source_path_at_row(row)
+        if path is None:
+            return None
+        menu = QMenu(self)
+        menu.setObjectName("conflictQueueContextMenu")
+        copy_name = menu.addAction("Copy File Name")
+        copy_name.setObjectName("copyFileNameAction")
+        copy_name.triggered.connect(lambda: copy_text(path.name))
+        copy_path = menu.addAction("Copy Full Path")
+        copy_path.setObjectName("copyFullPathAction")
+        copy_path.triggered.connect(lambda: copy_text(str(path)))
+        menu.addSeparator()
+        reveal = menu.addAction(
+            "Show in Explorer" if sys.platform == "win32" else "Show in Folder"
+        )
+        reveal.setObjectName("revealFileAction")
+        reveal.setEnabled(path.exists() or path.parent.exists())
+        reveal.triggered.connect(lambda: reveal_in_file_manager(path))
+        return menu
+
+    def _on_queue_context_menu(self, position: QPoint) -> None:
+        """Open the queue's right-click menu at ``position``."""
+        row = self.queue_table.rowAt(position.y())
+        menu = self.queue_context_menu(row)
+        if menu is not None:
+            menu.exec(self.queue_table.viewport().mapToGlobal(position))
 
     def current_conflict(self) -> ConflictRecord | None:
         """The conflict currently selected, or ``None``."""

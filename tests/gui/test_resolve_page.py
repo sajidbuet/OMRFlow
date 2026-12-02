@@ -46,6 +46,7 @@ from omr_scanner.gui.review.page import (
     CHOICE_BUTTON_MIN_WIDTH,
     FILTER_ALL,
     FILTER_RESOLVED,
+    FILTER_SHEETS,
     ORIGINAL_TAB_INDEX,
     QUEUE_PANEL_WIDTH,
     SHEET_CONTINUATION,
@@ -360,6 +361,54 @@ class TestQueue:
         )
         assert record.state is ConflictState.OPEN
         assert record.state_label == "Reopened"
+
+    def test_right_click_copies_the_scan_file_name_and_path(
+        self, page: ResolvePage, tmp_path: Path
+    ):
+        from PySide6.QtGui import QGuiApplication
+
+        row = 0
+        expected = page.source_path_at_row(row)
+        assert expected is not None and expected.parent == tmp_path / "scans"
+        menu = page.queue_context_menu(row)
+        actions = {action.objectName(): action for action in menu.actions()}
+        assert set(actions) >= {"copyFileNameAction", "copyFullPathAction", "revealFileAction"}
+
+        actions["copyFileNameAction"].trigger()
+        assert QGuiApplication.clipboard().text() == expected.name
+        actions["copyFullPathAction"].trigger()
+        assert QGuiApplication.clipboard().text() == str(expected)
+        assert actions["revealFileAction"].isEnabled()
+
+    def test_show_in_explorer_selects_the_file(self, page: ResolvePage, monkeypatch):
+        import sys
+
+        from omr_scanner.gui import file_actions
+
+        launched: list[list[str]] = []
+        monkeypatch.setattr(file_actions.subprocess, "Popen", launched.append)
+        monkeypatch.setattr(
+            file_actions.QDesktopServices, "openUrl", lambda url: launched.append([url])
+        )
+        path = page.source_path_at_row(0)
+        menu = page.queue_context_menu(0)
+        next(a for a in menu.actions() if a.objectName() == "revealFileAction").trigger()
+        if sys.platform == "win32":
+            assert launched == [["explorer", f"/select,{path}"]]
+        else:
+            assert len(launched) == 1
+
+    def test_no_menu_below_the_last_row(self, page: ResolvePage):
+        assert page.queue_context_menu(-1) is None
+        assert page.queue_context_menu(len(page.state.conflicts)) is None
+
+    def test_the_menu_follows_the_sheets_view(self, page: ResolvePage):
+        page.state_filter.setCurrentText(FILTER_SHEETS)
+        assert page.state.sheet_rows
+        sheet = page.state.sheet_rows[0]
+        path = page.source_path_at_row(0)
+        assert path is not None
+        assert str(path) == review_store.scan_source_path(page.database, sheet.scan_id)
 
 
 # ----------------------------------------------------------------------
