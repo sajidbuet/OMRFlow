@@ -69,6 +69,17 @@ track; none of them follows from another.
   its class name. Session-mode runs are recorded as run start and stop; their
   per-batch counts are in the database copy, not the activity log.
 
+### Manual alignment of folded sheets (`0.1.1-alpha.2`)
+
+- **Tested only.** Automated GUI runs on 6,400 real scanned sheets (11 of 16
+  registration failures recovered); no operator has used it in a real exam.
+  A manually aligned sheet stays flagged as an alignment warning so that a
+  person checks its values.
+- A sheet printed **without** corner markers cannot be aligned by hand and
+  needs a rescan.
+- The Resolve queue lists 500 rows at a time in the chosen order and says so;
+  narrow it with *Type* or search to reach the rest.
+
 ---
 
 ## By area

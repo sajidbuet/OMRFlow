@@ -165,8 +165,9 @@ What to expect:
 - **Reopening a decision** puts the machine's value back as the current one, but
   the correction you are replacing stays in the history under the name of
   whoever made it.
-- **Some conflicts have no value to pick.** A sheet that would not register, or
-  a file that would not open, needs re-scanning — so those offer only *Defer*.
+- **Some conflicts have no value to pick.** A file that would not open needs
+  re-scanning, so it offers only *Defer*. A sheet that would not register can
+  often be aligned by hand instead — see below.
 - **Duplicate roll numbers** are found across the whole batch. Each sheet's
   conflict names the others.
 - Exporting with conflicts still open **warns you and says how many**. It does
@@ -176,6 +177,29 @@ What to expect:
 
 Full detail — every kind of conflict, what the defaults are and why, and what
 the audit record does and does not guarantee — is in `docs/conflict_review.md`.
+
+### A folded or damaged sheet that would not register
+
+A sheet whose corner markers could not all be found (folded, torn, or turned
+the wrong way) arrives as **Registration failed**. To read it anyway:
+
+1. Select it and open the **Original scan** tab.
+2. Press **Estimate 4th marker**. OMRFlow finds the markers it can see,
+   completes a missing fourth from the other three, and picks which edge is the
+   top of the sheet. Check every point on the scan — the estimated one is
+   labelled.
+   Or press **Fix alignment...**, choose the top edge in the box beside it, and
+   click the four corner markers yourself in any order. Clicking near a point
+   moves it; **Clear** starts again.
+3. Press **Approve & re-read** and confirm.
+
+The sheet is read again with those markers and its answers count. It stays in
+the queue as **Alignment warning** — *manually aligned* — so somebody checks
+its values, and the approval is recorded in the audit log under your name. The
+markers are kept, so *Reprocess All* reads the sheet the same way.
+
+A sheet printed **without** corner markers cannot be aligned this way;
+reject it for a rescan.
 
 ## Checking the scripts against your candidate list
 

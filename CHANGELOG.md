@@ -12,6 +12,74 @@ produced them, because that is how the work was sequenced and how
 
 ## [Unreleased]
 
+## [0.1.1-alpha.2] - 2026-12-05
+
+Alpha prerelease from an end-to-end run of the GUI on 6,400 real scanned
+sheets with per-set attendance files: Resolve gains manual alignment of folded
+sheets and several conveniences, and the window no longer freezes on large
+cohorts. No database migration: projects stay compatible with `0.1.1-alpha.1`.
+Every earlier limitation still applies; nothing here has been used in a real
+scanning room yet.
+
+### Added
+
+- **Fix alignment** (Resolve, *Original scan* tab) for folded or damaged
+  sheets that fail registration: choose which edge is the top of the sheet and
+  click the four alignment markers in any order, or **Estimate 4th marker** -
+  the visible markers are detected and a missing fourth completed from the
+  other three, with a suggested top side. After the operator approves, the
+  sheet is re-read with those markers: its answers count, it stays flagged as
+  *manually aligned* (an alignment-warning conflict), and the approval is
+  recorded in the audit log against the operator. The markers are kept for the
+  sheet, so *Reprocess All* and the Scan preview read it the same way.
+- **Sort by Student ID** in the Resolve queue (Sort box, or the Student ID
+  column header); sheets whose ID was not read sort last.
+- Right-click a Resolve queue row: **Copy File Name**, **Copy Full Path**,
+  **Show in Explorer**.
+- **Markers** and **All marks** overlay toggles in the Resolve and Scan
+  previews.
+- The Resolve queue says when it lists only its first 500 rows in the current
+  order (narrow with Type or search to see the rest).
+
+### Changed
+
+- Large cohorts no longer freeze the window (measured on 6,400 sheets):
+  - opening the project: 31 s -> 8 s (stored results are decoded only for the
+    sheets each set needs);
+  - Add Folder: 7 s -> 0.3 s; registering a batch at Process All:
+    6.9 s -> 0.6 s;
+  - no garbage-collection pauses during a run;
+  - attendance import: about 0.2 s of window time per set instead of 1.5 s,
+    and no 5-12 s pause on the first set;
+  - stages not on screen (Results, Reports, Resolve, Answer Key) catch up when
+    they are opened instead of rebuilding after every import, rejection,
+    re-read or finished run.
+- Placing scripts for a set is no longer quadratic in the cohort size.
+
+### Fixed
+
+- **"Reconciliation failed: DatabaseError"** when several sheets' roll numbers
+  could not be read: their entries collided on the shared partial read. Unread-
+  ID entries are keyed by scan, and the log now records the database cause
+  (never candidate values).
+- Resolve could show one sheet's image (and markers) under another sheet's
+  conflict when a sheet finished loading just as the operator moved on.
+- In a new project, Resolve stayed empty after the first Process All until the
+  project was reopened.
+- A Results chart could crash the application (access violation in the
+  tooltip) when it was rebuilt under the mouse pointer.
+
+### Known Limitations (`0.1.1-alpha.2`)
+
+- Manual alignment needs printed corner markers: a sheet printed without them
+  cannot be aligned and must be rescanned (5 of 6,400 sheets in the test set).
+- Manual alignment is tested on real scans by automated GUI runs only; no
+  operator has used it in a real exam.
+- Process All still pauses the window for about half a second while it
+  registers a 6,400-sheet batch.
+- Opening a project used in this version with `0.1.1-alpha.1` is not tested.
+- All `0.1.1-alpha.1` limitations remain.
+
 ## [0.1.1-alpha.1] - 2026-12-02
 
 Alpha prerelease for the next real examination: **exam-day evidence
