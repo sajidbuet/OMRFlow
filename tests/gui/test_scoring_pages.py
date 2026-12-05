@@ -1136,6 +1136,27 @@ class TestCrossStageWiring:
         assert results.state.batch_id == batch_id
         window.close()
 
+    def test_the_first_batch_of_a_project_opens_in_resolve(
+        self, qtbot, project_session: ProjectSession, template, prepared
+    ):
+        """Resolve had nothing to show when the project opened: it adopts the batch."""
+        _, batch_id = prepared
+        window = MainWindow(AppConfig(reviewer_name=OPERATOR))
+        qtbot.addWidget(window)
+        window._adopt_session(project_session)
+        window.broadcast_template(template)
+        resolve = window._resolve_page()
+        scan_page = window._scan_page()
+        assert resolve is not None and scan_page is not None
+        resolve.on_project_changed(project_session)
+        assert resolve.state.batch_id is None
+
+        scan_page.state.batch_id = batch_id
+        window._on_batch_finished(object())
+
+        assert resolve.state.batch_id == batch_id
+        window.close()
+
     def test_the_sets_a_batch_contains_are_offered_for_keying(
         self, qtbot, project_session: ProjectSession, template, prepared
     ):

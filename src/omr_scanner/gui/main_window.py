@@ -1583,6 +1583,12 @@ class MainWindow(QMainWindow):
             # later one - is now offered as a possible replacement for a
             # sheet rejected in the batch under review. Listed, never linked.
             resolve.refresh_queue()
+        elif resolve is not None:
+            # The project's first batch: Resolve had nothing to show when the
+            # project opened, so without this its queue stayed empty until the
+            # project was reopened. Its conflict reads are session-wide.
+            template = scan_page.state.template if scan_page is not None else None
+            resolve.load_batch(scanned, template)
         answer_key = self._answer_key_page()
         if answer_key is None or session is None:
             return
