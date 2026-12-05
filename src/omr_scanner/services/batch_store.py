@@ -51,7 +51,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import CursorResult, delete, func, select, update
+from sqlalchemy import CursorResult, delete, func, insert, select, update
 
 from omr_scanner.database.models import (
     BatchScan,
@@ -82,6 +82,10 @@ _LOGGER = logging.getLogger(__name__)
 
 class BatchSealedError(OMRScannerError):
     """A scan was added to a sealed batch, whose membership is final."""
+
+
+_IN_CLAUSE_CHUNK = 900
+"""Scan ids per ``IN (...)`` query: under SQLite's bound-parameter limit."""
 
 
 FLUSH_EVERY_SCANS = 25
@@ -378,10 +382,17 @@ def insert_batch(
     # inside this transaction before any scan row can reference it.
     session.flush()
     known = _stat_by_listing(paths)
-    session.add_all(
-        _scan_row(identifier, index, path, known.get(str(path)))
-        for index, path in enumerate(paths)
-    )
+    if paths:
+        # One executemany rather than one ORM object (and one INSERT) per
+        # scan: registering 6,400 scans held the GUI thread for most of a
+        # second when Process All started.
+        session.execute(
+            insert(BatchScan),
+            [
+                _scan_values(identifier, index, path, known.get(str(path)))
+                for index, path in enumerate(paths)
+            ],
+        )
     _LOGGER.info(
         "Batch %s registered: %d scan(s) from %s with template '%s' (%s)",
         identifier,
@@ -432,7 +443,14 @@ _LISTING_THRESHOLD = 32
 def _scan_row(
     batch_id: str, index: int, path: Path, known: tuple[int, float] | None = None
 ) -> BatchScan:
-    """Build one PENDING scan row, recording what the file looked like now.
+    """Build one PENDING scan row (see :func:`_scan_values`)."""
+    return BatchScan(**_scan_values(batch_id, index, path, known))
+
+
+def _scan_values(
+    batch_id: str, index: int, path: Path, known: tuple[int, float] | None = None
+) -> dict[str, Any]:
+    """One PENDING scan row's columns, recording what the file looked like now.
 
     Size and modification time are captured rather than a content hash: they
     are what a file system already knows, so enumerating ten thousand scans
@@ -452,15 +470,15 @@ def _scan_row(
             # a legitimate batch member - it will fail when it is read, with a
             # message that says so, rather than being silently dropped here.
             size, modified = 0, 0.0
-    return BatchScan(
-        batch_id=batch_id,
-        batch_index=index,
-        source_path=str(path),
-        filename=path.name,
-        file_size=size,
-        modified_at=modified,
-        status=ScanJobStatus.PENDING.value,
-    )
+    return {
+        "batch_id": batch_id,
+        "batch_index": index,
+        "source_path": str(path),
+        "filename": path.name,
+        "file_size": size,
+        "modified_at": modified,
+        "status": ScanJobStatus.PENDING.value,
+    }
 
 
 def add_scans_to_batch(
@@ -561,14 +579,26 @@ def mark_queued(database: ProjectDatabase, batch_id: str, paths: Sequence[Path])
     if not paths:
         return
     wanted = {str(path) for path in paths}
+    moment = _now()
     with database.session() as session:
-        rows = session.scalars(
-            select(BatchScan).where(BatchScan.batch_id == batch_id)
-        ).all()
-        for row in rows:
-            if row.source_path in wanted:
-                row.status = ScanJobStatus.QUEUED.value
-                row.started_at = _now()
+        # Plain (id, path) pairs and set-based updates: loading and dirtying
+        # one ORM object per scan cost about 0.3 s at 6,400 scans, on the GUI
+        # thread, as Process All started.
+        ids = [
+            scan_id
+            for scan_id, source_path in session.execute(
+                select(BatchScan.scan_id, BatchScan.source_path).where(
+                    BatchScan.batch_id == batch_id
+                )
+            )
+            if source_path in wanted
+        ]
+        for start in range(0, len(ids), _IN_CLAUSE_CHUNK):
+            session.execute(
+                update(BatchScan)
+                .where(BatchScan.scan_id.in_(ids[start : start + _IN_CLAUSE_CHUNK]))
+                .values(status=ScanJobStatus.QUEUED.value, started_at=moment)
+            )
 
 
 def record_results(
@@ -1146,10 +1176,6 @@ def completed_results(
         except (ValueError, TypeError, KeyError):
             _LOGGER.exception("Stored result for %s could not be decoded", filename)
     return tuple(results)
-
-
-_IN_CLAUSE_CHUNK = 900
-"""Scan ids per ``IN (...)`` query: under SQLite's bound-parameter limit."""
 
 
 def results_by_scan(
