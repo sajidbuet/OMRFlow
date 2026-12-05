@@ -30,6 +30,7 @@ Testability:
 
 from __future__ import annotations
 
+import gc
 import html
 import logging
 from collections import OrderedDict
@@ -184,6 +185,10 @@ results, never images."""
 TOOLBAR_ICON_SIZE_PX = 18
 
 PROGRESS_REFRESH_MS = 200
+
+GC_FREEZE_EVERY_RESULTS = 500
+"""Finished sheets between ``gc.freeze()`` calls during a run (see
+:meth:`ScanPage._on_scan_done`)."""
 """How often the progress panel and the scan list are repainted, in milliseconds.
 
 Five refreshes a second: fast enough that the bar looks live and the Cancel
@@ -355,6 +360,7 @@ class ScanPage(WorkflowPage):
         # yet. Flushed by the refresh timer, so the table is repainted a few
         # times a second rather than once per completed sheet.
         self._dirty_rows: set[int] = set()
+        self._results_since_freeze = 0
         self._last_snapshot = ProgressSnapshot()
         self._stage_text = ""
         """What the run is doing between sheets (worker ``stage`` signal); ``""`` while reading."""
@@ -2538,6 +2544,15 @@ class ScanPage(WorkflowPage):
             return
         self.state.entries[row].processed = processed
         self._dirty_rows.add(row)
+        self._results_since_freeze += 1
+        if self._results_since_freeze >= GC_FREEZE_EVERY_RESULTS:
+            # Every result is kept for the scan list, so each of Python's full
+            # garbage collections re-walked all of them: 0.1-0.3 s pauses of
+            # the window, longer as a 6,400-sheet run went on. Frozen objects
+            # are skipped by the collector and still freed by reference
+            # counting (results hold no cycles) when the list is cleared.
+            gc.freeze()
+            self._results_since_freeze = 0
 
     def _refresh_progress(self) -> None:
         """Repaint the progress panel and any rows that have changed.
@@ -3891,11 +3906,19 @@ class ScanPage(WorkflowPage):
         self._preview_workers.append(worker)
 
     def _release_coordinator(self) -> None:
-        """Give the project's coordinator lease back (idempotent; revised phase 7)."""
+        """Give the project's coordinator lease back (idempotent; revised phase 7).
+
+        Every way a run ends comes through here, so it also hands what the run
+        froze (:meth:`_on_scan_done`) back to the garbage collector: outside a
+        run, a closed dialog caught in a reference cycle must stay collectable.
+        """
         lease = self._coordinator_lease
         self._coordinator_lease = None
         if lease is not None:
             lease.release()
+        if gc.get_freeze_count():
+            gc.unfreeze()
+        self._results_since_freeze = 0
 
 
 def _clock_time(epoch_seconds: float) -> str:

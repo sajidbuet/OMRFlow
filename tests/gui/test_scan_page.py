@@ -1146,3 +1146,32 @@ class TestKProcessingSectionLayout:
         with qtbot.waitSignal(loaded_page.batch_finished, timeout=BATCH_TIMEOUT_MS):
             loaded_page.process_all_button.click()
 
+
+
+class TestGarbageCollectionDuringARun:
+    """Results kept for the list are frozen out of collection during a run only."""
+
+    def test_a_run_freezes_its_results_and_hands_them_back_when_it_ends(
+        self, qtbot, loaded_page: ScanPage, write_sheet, monkeypatch
+    ):
+        import gc
+
+        import omr_scanner.gui.scan.page as scan_page_module
+
+        monkeypatch.setattr(scan_page_module, "GC_FREEZE_EVERY_RESULTS", 1)
+        frozen_during: list[int] = []
+        original = loaded_page._on_scan_done
+
+        def watch(processed: object) -> None:
+            original(processed)
+            frozen_during.append(gc.get_freeze_count())
+
+        monkeypatch.setattr(loaded_page, "_on_scan_done", watch)
+        for name in ("IMG_0001.png", "IMG_0002.png"):
+            loaded_page.add_scan_paths([write_sheet(name)])
+        gc.unfreeze()
+
+        process(qtbot, loaded_page)
+
+        assert frozen_during and all(count > 0 for count in frozen_during)
+        assert gc.get_freeze_count() == 0
