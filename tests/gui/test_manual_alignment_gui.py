@@ -179,3 +179,45 @@ class TestManualAlignment:
         qtbot.waitUntil(lambda: bar.apply_button.isEnabled(), timeout=SHEET_TIMEOUT_MS)
         qtbot.waitUntil(lambda: "could not" in bar.status_label.text(), timeout=SHEET_TIMEOUT_MS)
         assert ConflictType.REGISTRATION_FAILED in _types(page, batch_id)
+
+
+class TestStaleSheetLoads:
+    def test_a_sheet_loaded_for_another_conflict_is_not_drawn(
+        self, qtbot, page: ResolvePage, tmp_path: Path
+    ):
+        """A loader that finished as the operator moved on must not show its page."""
+        from dataclasses import replace
+
+        _select_registration_failure(qtbot, page)
+        shown = page.state.bundle
+        assert shown is not None
+        stale = replace(shown, path=tmp_path / "scans" / "clean.png")
+        emitted: list[int] = []
+        page.sheet_ready.connect(lambda: emitted.append(1))
+
+        page._on_sheet_ready(stale)
+
+        assert page.state.bundle is shown
+        assert emitted == []
+
+    def test_markers_are_not_applied_while_another_sheet_is_on_screen(
+        self, qtbot, page: ResolvePage, folded_batch, tmp_path: Path
+    ):
+        """Points placed on one sheet never re-read a different sheet's record."""
+        from dataclasses import replace
+
+        batch_id, true_markers = folded_batch
+        _select_registration_failure(qtbot, page)
+        bar = page.marker_bar
+        bar.place_button.click()
+        for x, y in true_markers:
+            page.original_view.clicked_scene_point.emit(x, y)
+        assert len(bar.points) == 4
+        shown = page.state.bundle
+        assert shown is not None
+        page.state.bundle = replace(shown, path=tmp_path / "scans" / "clean.png")
+
+        bar.apply_button.click()
+
+        assert "Wait for this sheet" in bar.status_label.text()
+        assert ConflictType.REGISTRATION_FAILED in _types(page, batch_id)

@@ -132,6 +132,12 @@ class MarkerEstimate:
                 + side
             )
         found = len(self.detected)
+        if found == 0:
+            return (
+                "No alignment markers could be found on this scan. If the sheet has "
+                "them, click all four; if it was printed without them, reject it "
+                "for a rescan."
+            )
         return (
             f"Only {found} marker{'s' if found != 1 else ''} could be found, so the "
             "rest cannot be estimated. Click the missing markers on the scan."

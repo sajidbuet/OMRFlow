@@ -550,6 +550,9 @@ class ResolvePage(WorkflowPage):
             SheetWorker | OriginalImageWorker | MarkerEstimateWorker | ManualRereadWorker
         ] = []
         self._estimated_point: tuple[float, float] | None = None
+        # The file the newest sheet loader was started for: a bundle for any
+        # other file is stale and is not drawn.
+        self._loading_path: Path | None = None
         self._loaded_scan_id: int | None = None
         self._overlay_conflict: ConflictRecord | None = None
         """The conflict the views were last drawn for; an overlay toggle redraws it."""
@@ -2478,6 +2481,12 @@ class ResolvePage(WorkflowPage):
             )
             return
         source = scan_source_path(database, conflict.scan_id)
+        # Markers placed on the previous sheet must never be applied to this
+        # one: the bar is cleared and stays off until this sheet has loaded.
+        self.marker_bar.reset()
+        self.marker_bar.setEnabled(False)
+        # Matches no file until this sheet's own loader starts.
+        self._loading_path = Path(source) if source else Path()
         if not source:
             self._clear_views()
             return
@@ -2493,6 +2502,7 @@ class ResolvePage(WorkflowPage):
         )
         worker.ready.connect(self._on_sheet_ready)
         self._worker = worker
+        self._loading_path = Path(source)
         # Tracked until it finishes. A superseded loader is still a running
         # thread, and one alive when its parent is destroyed aborts the
         # process - which looks like a crashed test suite rather than a
@@ -2504,12 +2514,17 @@ class ResolvePage(WorkflowPage):
 
     def _on_sheet_ready(self, bundle: SheetBundle) -> None:
         """Adopt a freshly loaded sheet. Runs on the GUI thread."""
+        if self._loading_path is not None and bundle.path != self._loading_path:
+            # A loader that finished just before the operator moved on still
+            # delivers its sheet (only a running one is disconnected). Drawn,
+            # it would show one candidate's page under another's conflict.
+            return
+        conflict = self.current_conflict()
         self.state.bundle = bundle
         self.marker_bar.reset()
         self.marker_bar.setEnabled(bundle.original is not None)
         if bundle.original is not None:
             self.marker_bar.set_image_extent(bundle.original.width, bundle.original.height)
-        conflict = self.current_conflict()
         self._loaded_scan_id = conflict.scan_id if conflict is not None else None
         if conflict is not None:
             self._apply_bundle_to_views(conflict)
@@ -2770,9 +2785,11 @@ class ResolvePage(WorkflowPage):
         view.set_overlay_visible(zones=False, bubbles=False, empty=False, markers=True)
 
     def _current_source_path(self) -> Path | None:
-        """The loaded sheet's file, when its original image is on screen."""
+        """The loaded sheet's file, when it is the selected conflict's sheet and on screen."""
         bundle = self.state.bundle
-        return bundle.path if bundle is not None and bundle.original is not None else None
+        if bundle is None or bundle.original is None or self.current_conflict() is None:
+            return None
+        return bundle.path if bundle.path == self._loading_path else None
 
     def _estimate_markers(self) -> None:
         """Detect the visible markers in the background and complete a fourth."""
@@ -2780,15 +2797,17 @@ class ResolvePage(WorkflowPage):
         if path is None or self.state.template is None:
             return
         worker = MarkerEstimateWorker(path, self.state.template, self)
-        worker.ready.connect(self._on_markers_estimated)
+        worker.ready.connect(lambda outcome: self._on_markers_estimated(outcome, path))
         self._workers = [item for item in self._workers if item.isRunning()]
         self._workers.append(worker)
         self.marker_bar.set_busy(True, "Looking for the alignment markers...")
         worker.start()
 
-    def _on_markers_estimated(self, outcome: object) -> None:
+    def _on_markers_estimated(self, outcome: object, source: Path | None = None) -> None:
         """Show an automatic estimate for the operator to check."""
         self.marker_bar.set_busy(False)
+        if source is not None and self._current_source_path() != source:
+            return  # the operator has moved to another sheet since asking
         if isinstance(outcome, str):
             self.marker_bar.set_status(outcome)
             return
@@ -2813,6 +2832,9 @@ class ResolvePage(WorkflowPage):
         database = self.database
         template = self.state.template
         if conflict is None or database is None or template is None or len(bar.points) != 4:
+            return
+        if self._current_source_path() is None:
+            bar.set_status("Wait for this sheet to load before approving its markers.")
             return
         if not self.state.reviewer:
             bar.set_status("Set the operator name first: the approval is recorded against it.")
@@ -2896,8 +2918,8 @@ class ResolvePage(WorkflowPage):
         bubbles = self._conflict_bubbles(conflict)
         if bundle is None or bundle.result is None or not bubbles:
             self.original_note.setText(
-                "The original scan, exactly as it arrived. Overlays are not drawn "
-                "here: they are in the rectified page's coordinates."
+                "The original scan, exactly as it arrived. Field overlays are drawn "
+                "on the rectified page, not here."
             )
             return
         centre = (

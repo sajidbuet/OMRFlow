@@ -274,6 +274,8 @@ class MainWindow(QMainWindow):
         self._config_path = config_path
         self._session: ProjectSession | None = None
         self._pages: dict[str, WorkflowPage] = {}
+        # Stages whose table went stale while another stage was on screen.
+        self._stale_tables: set[str] = set()
         self._frameless = frameless
         self._resize_edges = Qt.Edge(0)
         # Before any widget exists, so the window is built at the operator's
@@ -308,6 +310,7 @@ class MainWindow(QMainWindow):
         self.stack.currentChanged.connect(
             lambda _index: self.evidence.stage_shown(self.current_page_key())
         )
+        self.stack.currentChanged.connect(lambda _index: self._catch_up_stale_table())
         scan_page = self._scan_page()
         if scan_page is not None:
             scan_page.processing_changed.connect(self.evidence.run_changed)
@@ -1398,12 +1401,8 @@ class MainWindow(QMainWindow):
         resolve = self._resolve_page()
         if resolve is not None and resolve.state.batch_id is not None:
             resolve.refresh_queue()
-        results = self._results_page()
-        if results is not None:
-            results.refresh_table()
-        reports = self._reports_page()
-        if reports is not None:
-            reports.refresh_table()
+        self._refresh_table_when_shown("results")
+        self._refresh_table_when_shown("reports")
 
     def _on_lifecycle_changed(self, _scan_id: int) -> None:
         """Tell every stage that depends on script validity to re-read.
@@ -1415,13 +1414,35 @@ class MainWindow(QMainWindow):
         """
         attendance = self._attendance_page()
         if attendance is not None and attendance.state.batch_id is not None:
-            attendance.refresh_table()
-        results = self._results_page()
-        if results is not None:
-            results.refresh_table()
-        reports = self._reports_page()
-        if reports is not None:
-            reports.refresh_table()
+            self._refresh_table_when_shown("attendance")
+        self._refresh_table_when_shown("results")
+        self._refresh_table_when_shown("reports")
+
+    def _refresh_table_when_shown(self, key: str) -> None:
+        """Redraw a stage's table now if it is on screen, otherwise when it is shown.
+
+        Rebuilding the Results and Reports tables reads every result in the
+        session - seconds on a real cohort - and doing it for hidden stages
+        after every rejection or manual re-read froze the Resolve stage the
+        operator was working in.
+        """
+        page = self._pages.get(key)
+        if page is None:
+            return
+        if self.stack.currentWidget() is page:
+            page.refresh_table()  # type: ignore[attr-defined]
+        else:
+            self._stale_tables.add(key)
+
+    def _catch_up_stale_table(self) -> None:
+        """Redraw the stage just shown if its table went stale while hidden."""
+        key = self.current_page_key()
+        if key is None or key not in self._stale_tables:
+            return
+        self._stale_tables.discard(key)
+        page = self._pages.get(key)
+        if page is not None:
+            page.refresh_table()  # type: ignore[attr-defined]
 
     def import_rescans(self, batch_id: str, paths: list[Path]) -> bool:
         """Read rescan files into a batch, through the Scan stage.

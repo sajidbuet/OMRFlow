@@ -1157,6 +1157,30 @@ class TestCrossStageWiring:
         assert resolve.state.batch_id == batch_id
         window.close()
 
+    def test_a_hidden_stage_redraws_when_shown_not_on_every_rejection(
+        self, qtbot, project_session: ProjectSession, template, prepared, monkeypatch
+    ):
+        """Rebuilding hidden Results/Reports tables per sheet froze Resolve."""
+        window = MainWindow(AppConfig(reviewer_name=OPERATOR))
+        qtbot.addWidget(window)
+        window._adopt_session(project_session)
+        window.broadcast_template(template)
+        results = window._results_page()
+        assert results is not None
+        calls: list[int] = []
+        monkeypatch.setattr(results, "refresh_table", lambda: calls.append(1))
+        assert window.show_page("resolve")
+
+        window._on_lifecycle_changed(1)
+        window._on_lifecycle_changed(2)
+        assert calls == []
+
+        assert window.show_page("results")
+        assert calls == [1]
+        window._on_lifecycle_changed(3)  # on screen: redrawn at once
+        assert calls == [1, 1]
+        window.close()
+
     def test_the_sets_a_batch_contains_are_offered_for_keying(
         self, qtbot, project_session: ProjectSession, template, prepared
     ):
