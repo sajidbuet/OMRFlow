@@ -123,6 +123,12 @@ class ReconcileResult:
 
     counts: ReconciliationCounts | None = None
     error: str = ""
+    scope: object | None = None
+    """The set's :class:`~omr_scanner.services.reconciliation_store.SetScriptScope`,
+    read on the worker thread after reconciling (it reads the whole session),
+    or ``None`` when it could not be read - the page then reads it itself."""
+    roster_id: int | None = None
+    batch_id: str = ""
 
     @property
     def ok(self) -> bool:
@@ -177,4 +183,15 @@ class ReconcileWorker(QThread):
                 ReconcileResult(error=f"Reconciliation could not complete. ({exc})")
             )
             return
-        self.ready.emit(ReconcileResult(counts=counts))
+        try:
+            scope: object | None = reconciliation_store.script_scope(
+                self._database, self._roster_id, self._batch_id
+            )
+        except Exception as exc:  # optional: the page reads it itself
+            _LOGGER.info("Script scope not precomputed: %s", loggable_cause(exc))
+            scope = None
+        self.ready.emit(
+            ReconcileResult(
+                counts=counts, scope=scope, roster_id=self._roster_id, batch_id=self._batch_id
+            )
+        )

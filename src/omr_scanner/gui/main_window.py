@@ -168,6 +168,8 @@ from omr_scanner.services import (
 from omr_scanner.services.project_lock import ProjectLockHeldError
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from collections.abc import Callable
+
     from omr_scanner.evaluation.ground_truth import DatasetManifest
     from omr_scanner.gui.devtools import GenerationRequest
 
@@ -274,8 +276,9 @@ class MainWindow(QMainWindow):
         self._config_path = config_path
         self._session: ProjectSession | None = None
         self._pages: dict[str, WorkflowPage] = {}
-        # Stages whose table went stale while another stage was on screen.
-        self._stale_tables: set[str] = set()
+        # Work for a stage that changed while another was on screen, run when
+        # it is next shown (one entry per stage: the newest supersedes).
+        self._on_shown: dict[str, Callable[[], object]] = {}
         self._frameless = frameless
         self._resize_edges = Qt.Edge(0)
         # Before any widget exists, so the window is built at the operator's
@@ -1427,22 +1430,26 @@ class MainWindow(QMainWindow):
         operator was working in.
         """
         page = self._pages.get(key)
+        if page is not None:
+            self._when_shown(key, page.refresh_table)  # type: ignore[attr-defined]
+
+    def _when_shown(self, key: str, action: Callable[[], object]) -> None:
+        """Run ``action`` now if stage ``key`` is on screen, otherwise when it is shown."""
+        page = self._pages.get(key)
         if page is None:
             return
         if self.stack.currentWidget() is page:
-            page.refresh_table()  # type: ignore[attr-defined]
+            self._on_shown.pop(key, None)
+            action()
         else:
-            self._stale_tables.add(key)
+            self._on_shown[key] = action
 
     def _catch_up_stale_table(self) -> None:
-        """Redraw the stage just shown if its table went stale while hidden."""
+        """Run the work a stage was left while it was hidden, now it is shown."""
         key = self.current_page_key()
-        if key is None or key not in self._stale_tables:
-            return
-        self._stale_tables.discard(key)
-        page = self._pages.get(key)
-        if page is not None:
-            page.refresh_table()  # type: ignore[attr-defined]
+        action = self._on_shown.pop(key, None) if key is not None else None
+        if action is not None:
+            action()
 
     def import_rescans(self, batch_id: str, paths: list[Path]) -> bool:
         """Read rescan files into a batch, through the Scan stage.
@@ -1520,10 +1527,13 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def _on_attendance_reconciled(self) -> None:
-        """Let the Results stage see a candidate list reconciled on Attendance."""
-        results = self._results_page()
-        if results is not None:
-            results.refresh_table()
+        """Let the Results stage see a candidate list reconciled on Attendance.
+
+        Redrawn when Results is next shown: rebuilding its table reads every
+        result of the session (seconds on a real cohort) and froze each set's
+        import. Scoring re-reads the candidate lists itself.
+        """
+        self._refresh_table_when_shown("results")
 
     def _on_answer_key_changed(self, _key_id: int) -> None:
         """Tell the Results and Reports stages that this project's keys have moved on.
@@ -1594,36 +1604,53 @@ class MainWindow(QMainWindow):
             attendance.set_session(scan_session_id)
         results = self._results_page()
         if results is not None:
-            results.set_session(scan_session_id)
+            results.set_session(scan_session_id, refresh=False)
+            self._refresh_table_when_shown("results")
         reports = self._reports_page()
         if reports is not None:
-            reports.set_session(scan_session_id)
+            reports.set_session(scan_session_id, refresh=False)
+            self._refresh_table_when_shown("reports")
+        # The next three read the whole session - seconds at the end of a
+        # large run - so each waits until its stage is shown.
         resolve = self._resolve_page()
         if resolve is not None and resolve.state.batch_id is not None:
             # A rescan read into any batch of the project - this one or a
             # later one - is now offered as a possible replacement for a
             # sheet rejected in the batch under review. Listed, never linked.
-            resolve.refresh_queue()
+            self._when_shown("resolve", resolve.refresh_queue)
         elif resolve is not None:
             # The project's first batch: Resolve had nothing to show when the
             # project opened, so without this its queue stayed empty until the
             # project was reopened. Its conflict reads are session-wide.
             template = scan_page.state.template if scan_page is not None else None
-            resolve.load_batch(scanned, template)
+
+            def adopt_first_batch() -> None:
+                if resolve.state.batch_id is None:
+                    resolve.load_batch(scanned, template)
+                else:
+                    resolve.refresh_queue()
+
+            self._when_shown("resolve", adopt_first_batch)
         answer_key = self._answer_key_page()
         if answer_key is None or session is None:
             return
         # Its heading names the same session (context only - keys stay per set).
         answer_key.set_session(scan_session_id)
-        # The sets the batch actually contains, so an operator writing keys is
-        # offered the papers that were sat rather than having to remember them.
-        try:
-            found = review_store.effective_set_codes(session.database, scanned)
-        except OMRScannerError:  # pragma: no cover - defensive
-            return
-        answer_key.offer_set_codes(
-            [item.value for item in found.values() if item.value and not item.unresolved]
-        )
+        database = session.database
+
+        def offer_read_sets() -> None:
+            # The sets the batch actually contains, so an operator writing keys
+            # is offered the papers that were sat rather than having to
+            # remember them.
+            try:
+                found = review_store.effective_set_codes(database, scanned)
+            except OMRScannerError:  # pragma: no cover - defensive
+                return
+            answer_key.offer_set_codes(
+                [item.value for item in found.values() if item.value and not item.unresolved]
+            )
+
+        self._when_shown(answer_key.spec.key, offer_read_sets)
 
     def _on_active_session_changed(self) -> None:
         """The active scan session changed: the downstream stages follow it."""

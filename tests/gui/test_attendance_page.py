@@ -726,6 +726,29 @@ class TestResponsiveness:
             heartbeat.stop()
         assert ticks, "the GUI thread was blocked while reconciliation ran"
 
+    def test_an_import_reads_the_set_scope_off_the_gui_thread(
+        self, qtbot, page: AttendancePage, roster_file: Path, monkeypatch
+    ):
+        """It reads the whole session: once per import cost seconds at 6,400 sheets."""
+        import threading
+
+        from omr_scanner.services import reconciliation_store
+
+        original = reconciliation_store.script_scope
+        on_gui: list[int] = []
+
+        def counted(*args: object, **kwargs: object) -> object:
+            if threading.current_thread() is threading.main_thread():
+                on_gui.append(1)
+            return original(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(reconciliation_store, "script_scope", counted)
+        import_roster(qtbot, page, roster_file)
+        page.refresh_table()
+
+        assert on_gui == []
+        assert page.state.scope is not None
+
 
 class TestPersistenceAcrossPages:
     def test_decisions_are_still_there_on_a_fresh_page(

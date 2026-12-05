@@ -413,10 +413,16 @@ class ReportsPage(WorkflowPage):
         self.refresh_table()
         self._update_enabled()
 
-    def set_session(self, scan_session_id: str | None) -> None:
-        """Report on one scan session (the authoritative selection)."""
+    def set_session(self, scan_session_id: str | None, *, refresh: bool = True) -> None:
+        """Report on one scan session (the authoritative selection).
+
+        ``refresh=False`` adopts the session without rebuilding the table, for
+        a caller that redraws it later (the main window, when the stage is
+        next shown: the rebuild reads every result of the session).
+        """
         self._select_session(scan_session_id)
-        self.refresh_table()
+        if refresh:
+            self.refresh_table()
         self._update_enabled()
 
     def set_batch(self, batch_id: str) -> None:

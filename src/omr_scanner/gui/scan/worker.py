@@ -68,9 +68,10 @@ from omr_scanner.services import (
     scan_provenance,
 )
 from omr_scanner.services.batch_processor import BatchStage
+from omr_scanner.services.recognition_settings import RecognitionOptions
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from omr_scanner.domain.template import OmrTemplate
@@ -465,17 +466,27 @@ class PreviewWorker(QThread):
         path: The scan to preview.
         template: The template to read it with.
         parent: Optional Qt parent.
+        manual_markers: Looks up the markers an operator placed for this sheet
+            on the Resolve stage (``()`` when none). Called on the worker
+            thread, so the lookup costs the GUI nothing; a sheet aligned by
+            hand previews the way it was read rather than failing again.
     """
 
     ready = Signal(object)
     failed = Signal(str)
 
     def __init__(
-        self, path: Path, template: OmrTemplate, parent: QObject | None = None
+        self,
+        path: Path,
+        template: OmrTemplate,
+        parent: QObject | None = None,
+        *,
+        manual_markers: Callable[[], tuple[float, ...]] | None = None,
     ) -> None:
         super().__init__(parent)
         self._path = path
         self._template = template
+        self._manual_markers = manual_markers
 
     @property
     def path(self) -> Path:
@@ -485,9 +496,15 @@ class PreviewWorker(QThread):
     def run(self) -> None:
         """Recognise the scan with a preview. Runs on the worker thread."""
         try:
-            result: ScanResult = recognise_scan(
-                self._path, self._template, with_preview=True
-            )
+            markers = self._manual_markers() if self._manual_markers is not None else ()
+            if markers:
+                result: ScanResult = recognise_scan(
+                    self._path,
+                    self._template,
+                    options=RecognitionOptions(with_preview=True).with_manual_markers(markers),
+                )
+            else:
+                result = recognise_scan(self._path, self._template, with_preview=True)
         except Exception as exc:
             self.failed.emit(str(exc))
             return

@@ -38,7 +38,7 @@ from omr_scanner.gui.ui_scale import current_scale, relative_font
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Sequence
 
-    from PySide6.QtGui import QMouseEvent, QPaintEvent
+    from PySide6.QtGui import QHideEvent, QMouseEvent, QPaintEvent
 
     from omr_scanner.services.result_analytics import BoxSummary
 
@@ -152,22 +152,40 @@ class ChartBase(QWidget):
         return ""
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        """Highlight and describe the item under the pointer."""
+        """Highlight and describe the item under the pointer.
+
+        The tooltip is shown only when the item under the pointer changes, not
+        on every move: Qt's tooltip keeps a reference to the widget that last
+        showed it, and re-showing it on every event while charts are rebuilt
+        is what crashed the process (an access violation in ``showText``).
+        """
         index = self.index_at(event.position())
         if index != self.hovered:
             self.hovered = index
             self.update()
-        if index is None:
-            QToolTip.hideText()
-        else:
-            QToolTip.showText(event.globalPosition().toPoint(), self.tooltip_for(index), self)
+            if index is None:
+                QToolTip.hideText()
+            elif self.isVisible():
+                QToolTip.showText(
+                    event.globalPosition().toPoint(), self.tooltip_for(index), self
+                )
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event: object) -> None:
-        """Drop the highlight when the pointer leaves."""
+        """Drop the highlight and its tooltip when the pointer leaves."""
+        self._drop_hover()
+        super().leaveEvent(event)  # type: ignore[arg-type]
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        """A hidden (or closing, or replaced) chart takes its tooltip with it."""
+        self._drop_hover()
+        super().hideEvent(event)
+
+    def _drop_hover(self) -> None:
+        if self.hovered is not None:
+            QToolTip.hideText()
         self.hovered = None
         self.update()
-        super().leaveEvent(event)  # type: ignore[arg-type]
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         """Clicking an item activates it."""

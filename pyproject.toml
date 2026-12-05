@@ -212,7 +212,7 @@ convention = "google"
 [tool.ruff.lint.pep8-naming]
 # Qt method overrides must keep Qt's camelCase spelling.
 extend-ignore-names = [
-    "closeEvent", "showEvent", "resizeEvent", "keyPressEvent", "paintEvent",
+    "closeEvent", "showEvent", "hideEvent", "resizeEvent", "keyPressEvent", "paintEvent",
     "mousePressEvent", "mouseMoveEvent", "mouseReleaseEvent", "mouseDoubleClickEvent",
     "hoverEnterEvent", "hoverMoveEvent", "hoverLeaveEvent", "wheelEvent",
     "keyReleaseEvent", "drawBackground", "drawForeground",

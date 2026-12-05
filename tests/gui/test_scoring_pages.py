@@ -1153,6 +1153,8 @@ class TestCrossStageWiring:
 
         scan_page.state.batch_id = batch_id
         window._on_batch_finished(object())
+        assert resolve.state.batch_id is None  # nothing read for a hidden stage
+        assert window.show_page("resolve")
 
         assert resolve.state.batch_id == batch_id
         window.close()
@@ -1194,6 +1196,9 @@ class TestCrossStageWiring:
         assert scan_page is not None and key_page is not None
         scan_page.state.batch_id = batch_id
         window._on_batch_finished(object())
+        # Read when the stage is shown: reading every sheet's set at the end
+        # of a large run, for a hidden stage, froze the window.
+        assert window.show_page(key_page.spec.key)
 
         offered = {
             key_page.set_combo.itemText(i) for i in range(key_page.set_combo.count())

@@ -472,6 +472,8 @@ class AttendancePage(WorkflowPage):
         self._after_correction: tuple[str, int, int] | None = None
         """``(candidate_id, row, scan_id)`` of the entry an inspector correction
         was made from, while the reconciliation it triggered is running."""
+        # Set while an import redraws before its reconciliation finishes.
+        self._defer_scope = False
         self._chips: dict[str, QPushButton] = {}
         self._filling_scripts = False
         self._last_disposition: tuple[str, tuple[int, ...]] | None = None
@@ -1658,7 +1660,15 @@ class AttendancePage(WorkflowPage):
         self.refresh_sets()
         if exam_set is not None:
             self.select_set(exam_set.set_id)
-        self.refresh_table()
+        # The reconciliation started below re-reads how the batch divides
+        # around this set (off the GUI thread); reading it here as well cost
+        # most of a second per import on a large cohort, for a sentence
+        # replaced moments later.
+        self._defer_scope = True
+        try:
+            self.refresh_table()
+        finally:
+            self._defer_scope = False
         self._update_enabled()
         # Recorded, not shown in a modal here (`import_from` shows it). It is
         # shown on its own line - never in place of the file's name, which is
@@ -1708,6 +1718,15 @@ class AttendancePage(WorkflowPage):
         self.state.all_entries = None
         self.state.scope = None
         self.state.outside = None
+        roster = self.state.roster
+        if (
+            result.scope is not None
+            and roster is not None
+            and result.roster_id == roster.roster_id
+            and result.batch_id == self.state.batch_id
+        ):
+            # Read on the worker thread: it reads the whole session.
+            self.state.scope = result.scope  # type: ignore[assignment]
         pending = self._after_correction
         self._after_correction = None
         if pending is None:
@@ -1840,6 +1859,8 @@ class AttendancePage(WorkflowPage):
         database = self.database
         roster = self.state.roster
         if database is None or roster is None or self.state.batch_id is None:
+            return None
+        if self.state.scope is None and self._defer_scope:
             return None
         if self.state.scope is None:
             self.state.scope = reconciliation_store.script_scope(

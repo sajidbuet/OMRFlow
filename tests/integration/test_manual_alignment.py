@@ -34,6 +34,7 @@ from omr_scanner.services.manual_alignment import (
     TopSide,
     canonical_points,
     estimate_markers,
+    manual_markers_by_path,
     order_by_image_corner,
     reread_with_markers,
     stored_manual_markers,
@@ -240,3 +241,39 @@ class TestReread:
             )
         assert stored_manual_markers(database, scan_id) == ()
         assert batch_store.reprocessing_history(database, scan_id) == ()
+
+    def test_a_batch_read_again_keeps_the_hand_placed_markers(
+        self, project, sheets, template
+    ):
+        """Reprocess All, sequential and parallel: the folded sheet stays readable."""
+        database, _batch_id, scan_id = project
+        estimate = estimate_markers(sheets["folded"], template)
+        reread_with_markers(
+            database,
+            scan_id=scan_id,
+            template=template,
+            points=list(estimate.points.values()),
+            top_side=TopSide.UP,
+            reviewer=REVIEWER,
+        )
+        markers = manual_markers_by_path(database)
+        assert set(markers) == {str(sheets["folded"])}
+        assert markers[str(sheets["folded"])] == stored_manual_markers(database, scan_id)
+
+        paths = [sheets["clean"], sheets["folded"]]
+        for workers in (1, 2):
+            report = process_batch(
+                paths, template, options=BatchOptions(manual_markers=markers), workers=workers
+            )
+            by_path = {item.result.source_path: item.result for item in report.processed}
+            assert [item.result.source_path for item in report.processed] == paths
+            folded = by_path[sheets["folded"]]
+            assert folded.registration is not RegistrationStatus.FAILED
+            assert folded.identifier_value == "204517"
+            assert folded.manual_markers == markers[str(sheets["folded"])]
+            assert AlignmentWarning.MANUAL_MARKERS in folded.warnings
+            assert by_path[sheets["clean"]].manual_markers == ()
+
+        # Without them, the folded sheet fails exactly as it did at first.
+        plain = process_batch(paths, template, options=BatchOptions(), workers=1)
+        assert plain.processed[1].result.registration is RegistrationStatus.FAILED

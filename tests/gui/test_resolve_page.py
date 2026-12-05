@@ -374,6 +374,13 @@ class TestQueue:
         actions = {action.objectName(): action for action in menu.actions()}
         assert set(actions) >= {"copyFileNameAction", "copyFullPathAction", "revealFileAction"}
 
+        # Another program holding the Windows clipboard makes every write fail
+        # ("OpenClipboard Failed"); that says nothing about this page.
+        probe = f"clipboard-probe-{id(page)}"
+        QGuiApplication.clipboard().setText(probe)
+        if QGuiApplication.clipboard().text() != probe:
+            pytest.skip("the system clipboard is held by another program")
+
         actions["copyFileNameAction"].trigger()
         assert QGuiApplication.clipboard().text() == expected.name
         actions["copyFullPathAction"].trigger()

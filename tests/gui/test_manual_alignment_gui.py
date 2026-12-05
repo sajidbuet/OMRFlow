@@ -234,3 +234,33 @@ class TestQueuePageNotice:
         page.refresh_queue()
         assert len(page.state.conflicts) == 1
         assert "Listing the first 1 " in page.summary_breakdown.text()
+
+
+class TestScanPreview:
+    def test_a_hand_aligned_sheet_previews_with_its_markers(
+        self, qtbot, template, folded_batch, tmp_path: Path
+    ):
+        from omr_scanner.gui.scan.worker import PreviewWorker
+        from omr_scanner.services.manual_alignment import (
+            TopSide,
+            canonical_points,
+            estimate_markers,
+        )
+
+        folded = tmp_path / "scans" / "folded.png"
+        estimate = estimate_markers(folded, template)
+        markers = canonical_points(list(estimate.points.values()), TopSide.UP)
+        results: list[object] = []
+
+        for expected, lookup in enumerate((None, lambda: markers), start=1):
+            worker = PreviewWorker(folded, template, manual_markers=lookup)
+            worker.ready.connect(results.append)
+            worker.failed.connect(results.append)
+            worker.start()
+            qtbot.waitUntil(lambda n=expected: len(results) >= n, timeout=SHEET_TIMEOUT_MS)
+            worker.wait()
+
+        plain, aligned = results
+        assert plain.preview is None or plain.identifier_value != "170503"
+        assert aligned.identifier_value == "170503"
+        assert aligned.preview is not None

@@ -283,6 +283,37 @@ def stored_manual_markers(database: ProjectDatabase, scan_id: int) -> tuple[floa
     return tuple(float(item or 0.0) for item in values) if len(values) == 8 else ()
 
 
+def manual_markers_by_path(database: ProjectDatabase) -> dict[str, tuple[float, ...]]:
+    """Every sheet's operator-placed markers, by source path (``str(path)``).
+
+    For a run that reads sheets again (Reprocess All, a rescan of the same
+    file): a sheet aligned by hand is read with its markers rather than
+    failing registration a second time. When a file was aligned in more than
+    one batch, its newest record wins. The SQL keeps only results that carry
+    markers, so a cohort of thousands costs one quick scan, not a decode each.
+    """
+    from sqlalchemy import select
+
+    from omr_scanner.database.models import BatchScan
+
+    with database.session() as session:
+        rows = session.execute(
+            select(BatchScan.source_path, BatchScan.result_json)
+            .where(BatchScan.result_json.like('%"manual_markers":[%'))
+            .where(BatchScan.result_json.not_like('%"manual_markers":[]%'))
+            .order_by(BatchScan.scan_id)
+        ).all()
+    found: dict[str, tuple[float, ...]] = {}
+    for source_path, payload in rows:
+        try:
+            values = json.loads(payload).get("manual_markers") or ()
+        except (ValueError, AttributeError):
+            continue
+        if len(values) == 8:
+            found[str(Path(source_path))] = tuple(float(item or 0.0) for item in values)
+    return found
+
+
 def reread_with_markers(
     database: ProjectDatabase,
     *,
@@ -394,6 +425,7 @@ __all__ = [
     "TopSide",
     "canonical_points",
     "estimate_markers",
+    "manual_markers_by_path",
     "order_by_image_corner",
     "reread_with_markers",
     "stored_manual_markers",

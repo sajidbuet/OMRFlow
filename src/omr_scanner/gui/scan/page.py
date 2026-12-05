@@ -124,6 +124,7 @@ from omr_scanner.services import (
     format_rate,
     load_summary,
     load_template,
+    manual_alignment,
     mark_cancelled,
     mark_queued,
     resolve_active_template,
@@ -143,7 +144,7 @@ from omr_scanner.services.renamed_export import RenamedExport, export_renamed_co
 from omr_scanner.services.scan_sessions import ScanSessionError, TemplatePinError
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
     from omr_scanner.domain.session_finish import FinishOutcome
     from omr_scanner.domain.template import OmrTemplate
@@ -2285,6 +2286,29 @@ class ScanPage(WorkflowPage):
         current = self._current_row()
         return [current] if current >= 0 else []
 
+    def _manual_marker_lookup(self, path: Path) -> Callable[[], tuple[float, ...]] | None:
+        """A lookup of ``path``'s operator-placed markers, run by the preview worker."""
+        if self.database is None:
+            return None
+
+        def lookup() -> tuple[float, ...]:
+            return self._manual_markers_for([path]).get(str(Path(path)), ())
+
+        return lookup
+
+    def _manual_markers_for(self, paths: Sequence[Path]) -> dict[str, tuple[float, ...]]:
+        """Markers an operator placed for any of ``paths``, so a re-read keeps them."""
+        database = self.database
+        if database is None:
+            return {}
+        try:
+            stored = manual_alignment.manual_markers_by_path(database)
+        except OMRScannerError:
+            _LOGGER.exception("Could not read the manually aligned sheets")
+            return {}
+        wanted = {str(Path(path)) for path in paths}
+        return {path: markers for path, markers in stored.items() if path in wanted}
+
     def _start_batch(self, paths: Sequence[Path]) -> bool:
         """Start a background run over ``paths``."""
         if self.state.template is None or not paths:
@@ -2308,6 +2332,7 @@ class ScanPage(WorkflowPage):
             recognition=self._engine_options(),
             opencv_threads=self.state.processing.opencv_threads,
             worker_recycle_after=self.state.processing.worker_recycle_after,
+            manual_markers=self._manual_markers_for(paths),
         )
         workers = self.planned_worker_count(len(paths))
         self._final_report = None
@@ -3131,7 +3156,12 @@ class ScanPage(WorkflowPage):
 
         # The batch discarded previews; recreate this one off the GUI thread.
         self.preview_status_label.setText("Rendering preview...")
-        worker = PreviewWorker(entry.path, self.state.template, self)
+        worker = PreviewWorker(
+            entry.path,
+            self.state.template,
+            self,
+            manual_markers=self._manual_marker_lookup(entry.path),
+        )
         worker.ready.connect(self._on_preview_ready)
         worker.failed.connect(self._on_preview_failed)
         self._preview_worker = worker
@@ -3838,7 +3868,9 @@ class ScanPage(WorkflowPage):
         if running is not None and running.isRunning() and running.path == path:
             return
         self.preview_status_label.setText("Rendering preview...")
-        worker = PreviewWorker(path, self.state.template, self)
+        worker = PreviewWorker(
+            path, self.state.template, self, manual_markers=self._manual_marker_lookup(path)
+        )
         worker.ready.connect(self._on_preview_ready)
         worker.failed.connect(self._on_preview_failed)
         self._preview_worker = worker

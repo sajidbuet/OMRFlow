@@ -52,7 +52,7 @@ from __future__ import annotations
 import logging
 import shutil
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -69,7 +69,7 @@ from omr_scanner.services.recognition_service import (
 from omr_scanner.services.recognition_settings import RecognitionOptions
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from omr_scanner.domain.template import OmrTemplate
 
@@ -124,6 +124,10 @@ class BatchOptions:
     recognition: RecognitionOptions | None = None
     opencv_threads: int = 1
     worker_recycle_after: int = 0
+    manual_markers: Mapping[str, tuple[float, ...]] = field(default_factory=dict)
+    """Operator-placed alignment markers by source path (``str(path)``): a
+    sheet aligned by hand on the Resolve stage is read with its markers
+    again, rather than failing registration a second time."""
 
     @property
     def writes_files(self) -> bool:
@@ -144,6 +148,12 @@ class BatchOptions:
             else BubbleMetricsConfig(),
             with_preview=self.with_preview,
         )
+
+    def engine_options_for(self, path: Path) -> RecognitionOptions:
+        """The engine options for one sheet: the run's, plus its manual markers."""
+        base = self.engine_options()
+        markers = self.manual_markers.get(str(path))
+        return base.with_manual_markers(tuple(markers)) if markers else base
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,7 +344,7 @@ def process_scan(
         The outcome. Never raises for a bad file: recognition reports its own
         failures, and a copy failure is recorded as a message on the result.
     """
-    result = recognise_scan(path, template, options=options.engine_options())
+    result = recognise_scan(path, template, options=options.engine_options_for(path))
     return finalise_scan(result, options=options, allocator=allocator)
 
 
@@ -606,8 +616,30 @@ def _run_parallel(
         if on_result is not None:
             on_result(outcome)
 
+    # Sheets aligned by hand carry their own markers, which the pool (one set
+    # of options for every worker) cannot: they are few, and read here.
+    by_hand = [index for index, path in enumerate(paths) if str(path) in options.manual_markers]
+    pooled = [index for index in range(total) if str(paths[index]) not in options.manual_markers]
+    for index in by_hand:
+        if should_cancel is not None and should_cancel():
+            break
+        path = paths[index]
+        try:
+            buffered[index] = recognise_scan(
+                path, template, options=options.engine_options_for(path)
+            )
+        except Exception as exc:
+            _LOGGER.exception("Unexpected failure while processing %s", path)
+            buffered[index] = _failure(path, exc).result
+        completed += 1
+    while next_index in buffered:
+        release(buffered.pop(next_index))
+        next_index += 1
+
+    if not pooled:
+        return processed, should_cancel is not None and should_cancel(), 1
     results = recognise_in_parallel(
-        paths,
+        [paths[index] for index in pooled],
         template,
         workers=workers,
         options=options.engine_options(),
@@ -616,7 +648,8 @@ def _run_parallel(
         max_tasks_per_child=options.worker_recycle_after or None,
     )
     try:
-        for index, result in results:
+        for pool_index, result in results:
+            index = pooled[pool_index]
             buffered[index] = result
             completed += 1
             if on_progress is not None:
