@@ -40,6 +40,23 @@ Update this file at the end of every phase.
   committed as it is made. Duplicate and blank codes are refused with a message
   naming the conflict; an existing set is never overwritten.
 
+### `0.1.1-alpha.2` manual alignment and large-cohort performance (2026-12-05)
+
+- **Released:** published 2026-12-05 as a GitHub pre-release by the release
+  workflow (run 47526870337; every job green on Windows and Ubuntu). Tag at
+  `f48aa86`. Installer `OMRFlow-0.1.1-alpha.2-Setup-x64.exe`, SHA-256
+  `4186775dc7b8218d58b1790167435345bec0bc7a9fea2ed0bfc6ad5c2befe517`,
+  **unsigned**; the downloaded file matches `SHA256SUMS.txt`. Local full suite
+  before tagging: 7,355 passed, 50 skipped.
+- **What:** Resolve *Fix alignment* for folded sheets (estimate a missing 4th
+  marker or place all four by hand; approved sheets are re-read, stay flagged
+  and are audited), sort by Student ID, copy/reveal file, Markers / All marks
+  overlays; fixes for the reconciliation DatabaseError, stale Resolve images
+  and a chart tooltip crash; project open 31 s -> 8 s and no GUI pause over
+  ~0.5 s on 6,400 real sheets.
+- **Status:** tested by an automated end-to-end run on 6,400 real scans (11 of
+  16 registration failures recovered) - **not operator-validated**.
+
 ### `0.1.1-alpha.1` exam-day evidence collection (2026-12-02)
 
 - **Released:** published 2026-12-02 as a GitHub pre-release by the release

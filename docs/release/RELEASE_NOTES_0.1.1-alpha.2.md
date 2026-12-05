@@ -89,8 +89,11 @@ used with this version in `0.1.1-alpha.1` again has not been tested.
 certutil -hashfile OMRFlow-0.1.1-alpha.2-Setup-x64.exe SHA256
 ```
 
-Expected SHA-256 (also in `SHA256SUMS.txt`): recorded here once the release
-workflow has published the installer.
+Expected SHA-256 (also in `SHA256SUMS.txt`):
+
+```text
+4186775dc7b8218d58b1790167435345bec0bc7a9fea2ed0bfc6ad5c2befe517
+```
 
 If they differ, **do not install it** - download it again.
 
