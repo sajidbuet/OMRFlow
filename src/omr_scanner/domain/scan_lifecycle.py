@@ -324,6 +324,11 @@ class LifecycleAction(StrEnum):
     """Recorded on the script an operator kept when resolving a duplicate
     group; each other copy records its own :attr:`EXCLUDED`."""
 
+    MANUALLY_ALIGNED = "manually_aligned"
+    """The sheet was re-read with registration markers an operator placed or
+    approved (a folded sheet). ``new_value`` holds the points, ``detail``
+    whether one was estimated."""
+
     @property
     def label(self) -> str:
         """Operator-facing wording, for a history view."""
@@ -343,6 +348,7 @@ class LifecycleAction(StrEnum):
             LifecycleAction.RESTORED: "Restored to active review",
             LifecycleAction.DISPOSITION_CHANGED: "Disposition changed",
             LifecycleAction.KEPT_CANONICAL: "Kept as the candidate's script",
+            LifecycleAction.MANUALLY_ALIGNED: "Re-read with operator-placed markers",
         }[self]
 
 

@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QThread, Signal
 
+from omr_scanner.errors import OMRScannerError
 from omr_scanner.services import (
     DecodedImage,
     RecognitionOptions,
@@ -47,6 +48,7 @@ from omr_scanner.services import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from collections.abc import Callable
     from pathlib import Path
 
     from omr_scanner.domain.template import OmrTemplate
@@ -104,11 +106,19 @@ class SheetWorker(QThread):
     ready = Signal(object)
 
     def __init__(
-        self, path: Path, template: OmrTemplate, parent: QObject | None = None
+        self,
+        path: Path,
+        template: OmrTemplate,
+        parent: QObject | None = None,
+        *,
+        manual_markers: tuple[float, ...] = (),
     ) -> None:
         super().__init__(parent)
         self._path = path
         self._template = template
+        # A sheet re-read with operator-placed markers is shown the same way:
+        # re-detecting would fail again and hide the reading being reviewed.
+        self._manual_markers = manual_markers
 
     @property
     def path(self) -> Path:
@@ -136,6 +146,7 @@ class SheetWorker(QThread):
                     with_preview=True,
                     keep_bubble_measurements=True,
                     keep_quality_metrics=True,
+                    manual_markers=self._manual_markers,
                 ),
             )
         except Exception as exc:
@@ -183,4 +194,65 @@ class OriginalImageWorker(QThread):
         self.ready.emit(SheetBundle(path=self._path, original=original))
 
 
-__all__ = ["OriginalImageWorker", "SheetBundle", "SheetWorker"]
+class MarkerEstimateWorker(QThread):
+    """Detects what markers it can on a scan and estimates a missing fourth.
+
+    Signals:
+        ready: a :class:`~omr_scanner.services.manual_alignment.MarkerEstimate`,
+            or a ``str`` explaining why the scan could not be examined.
+    """
+
+    ready = Signal(object)
+
+    def __init__(self, path: Path, template: OmrTemplate, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._path = path
+        self._template = template
+
+    def run(self) -> None:
+        """Run detection. Runs on the worker thread."""
+        from omr_scanner.services.manual_alignment import estimate_markers
+
+        try:
+            self.ready.emit(estimate_markers(self._path, self._template))
+        except Exception as exc:
+            _LOGGER.info("Markers on %s could not be estimated: %s", self._path.name, exc)
+            message = getattr(exc, "user_message", "") or str(exc)
+            self.ready.emit(f"The markers could not be detected: {message}")
+
+
+class ManualRereadWorker(QThread):
+    """Re-reads one sheet with operator-approved markers and stores the result.
+
+    Signals:
+        done: ``""`` on success, otherwise the operator-facing reason nothing
+            was stored.
+    """
+
+    done = Signal(str)
+
+    def __init__(self, reread: Callable[[], object], parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._reread = reread
+
+    def run(self) -> None:
+        """Re-read and store. Runs on the worker thread."""
+        try:
+            self._reread()
+        except OMRScannerError as exc:
+            self.done.emit(exc.user_message or str(exc))
+            return
+        except Exception as exc:
+            _LOGGER.exception("Manual re-read failed")
+            self.done.emit(f"The sheet could not be re-read: {exc}")
+            return
+        self.done.emit("")
+
+
+__all__ = [
+    "ManualRereadWorker",
+    "MarkerEstimateWorker",
+    "OriginalImageWorker",
+    "SheetBundle",
+    "SheetWorker",
+]

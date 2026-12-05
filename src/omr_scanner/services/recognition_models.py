@@ -589,6 +589,10 @@ class ScanResult:
             not in that frame. It is the engine's own transform, not a second
             one - see :func:`~omr_scanner.services.recognition_service.map_canonical_to_source`,
             which is the only thing that applies it.
+        manual_markers: The operator-placed marker centres this sheet was
+            aligned to - eight numbers, ``x, y`` per corner in canonical order,
+            in source pixels - or empty when the markers were detected. See
+            :mod:`omr_scanner.services.manual_alignment`.
     """
 
     source_path: Path
@@ -622,6 +626,7 @@ class ScanResult:
     scan_quality: ScanQualityAssessment | None = None
     timings: StageTimings = field(default_factory=StageTimings)
     source_transform: tuple[float, ...] = ()
+    manual_markers: tuple[float, ...] = ()
 
     # ------------------------------------------------------------------
     # Convenience accessors used by the GUI, the CSV export and the tests
@@ -752,6 +757,9 @@ class ScanResult:
                 "source_height": self.source_height,
             },
             "source_transform": [_encode_value(item) for item in self.source_transform],
+            # Additive: the operator-placed marker centres this sheet was
+            # aligned to (source px, canonical corner order), or empty.
+            "manual_markers": [_encode_value(item) for item in self.manual_markers],
             # Through the same encoder as every nested value, so the "JSON has
             # no NaN" rule holds for a top-level number too.
             "elapsed_seconds": _encode_value(self.elapsed_seconds),
@@ -832,6 +840,9 @@ class ScanResult:
             # reason to fail loading the whole result.
             source_transform=tuple(
                 float(item or 0.0) for item in payload.get("source_transform", ())
+            ),
+            manual_markers=tuple(
+                float(item or 0.0) for item in payload.get("manual_markers", ())
             ),
         )
 

@@ -136,6 +136,14 @@ class RecognitionOptions:
             thousands of times and would learn nothing new from re-probing the
             same pixels.
         diagnostics: Debug-image output; off unless asked for.
+        manual_markers: Operator-placed registration marker centres, in the
+            source scan's own pixels, as eight numbers ``x, y`` per corner in
+            canonical order (top-left, top-right, bottom-right, bottom-left).
+            Empty - the default - means "detect them". When set, detection is
+            skipped and the sheet is aligned to exactly these points; the
+            result then carries ``MANUAL_MARKERS`` so it stays flagged.
+        manual_quarter_turns: How the page lay when ``manual_markers`` were
+            placed (clockwise quarter turns from upright). Recorded only.
 
     Immutability:
         Frozen, and every field is itself immutable or a plain value, so one
@@ -150,9 +158,18 @@ class RecognitionOptions:
     keep_quality_metrics: bool = True
     check_page_geometry: bool = True
     diagnostics: DiagnosticsOptions = field(default_factory=DiagnosticsOptions)
+    manual_markers: tuple[float, ...] = ()
+    manual_quarter_turns: int = 0
 
     def __post_init__(self) -> None:
         """Reject values that would fail later, in the middle of a batch."""
+        if self.manual_markers and len(self.manual_markers) != 8:
+            raise ValueError(
+                f"manual_markers needs 8 numbers (four x, y pairs), got "
+                f"{len(self.manual_markers)}"
+            )
+        if self.manual_quarter_turns not in (0, 1, 2, 3):
+            raise ValueError("manual_quarter_turns must be 0, 1, 2 or 3")
         if self.preview_max_dimension is not None and self.preview_max_dimension < 1:
             raise ValueError(
                 f"preview_max_dimension must be at least 1 pixel, got "
@@ -162,6 +179,14 @@ class RecognitionOptions:
     def with_preview_disabled(self) -> RecognitionOptions:
         """Return a copy that produces no preview - what a batch run uses."""
         return replace(self, with_preview=False)
+
+    def with_manual_markers(
+        self, points: tuple[float, ...], quarter_turns: int = 0
+    ) -> RecognitionOptions:
+        """Return a copy that aligns to operator-placed ``points``."""
+        return replace(
+            self, manual_markers=tuple(points), manual_quarter_turns=quarter_turns
+        )
 
     def with_diagnostics(self, diagnostics: DiagnosticsOptions) -> RecognitionOptions:
         """Return a copy writing debug output as ``diagnostics`` describes."""

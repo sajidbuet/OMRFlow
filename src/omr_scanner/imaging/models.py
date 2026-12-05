@@ -116,6 +116,11 @@ class AlignmentWarning(StrEnum):
     LARGE_REPROJECTION_ERROR = "LARGE_REPROJECTION_ERROR"
     """The fitted transform does not reproduce its own control points exactly."""
 
+    MANUAL_MARKERS = "MANUAL_MARKERS"
+    """The corner positions were placed or approved by an operator, not
+    detected: a folded or torn sheet whose markers the detector could not use.
+    The page is read normally, and this warning keeps it visibly flagged."""
+
 
 @dataclass(frozen=True, slots=True)
 class Point:

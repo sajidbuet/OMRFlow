@@ -597,7 +597,18 @@ def _detect_sheet_conflicts(
                 "An inverted sheet read this way produces a full set of wrong answers.",
             )
         )
-    if rules.flag_alignment_warnings and result.warnings:
+    if _MANUAL_MARKERS in result.warnings:
+        # Never subject to a rule: every answer on this sheet rests on marker
+        # positions a person supplied, and that must stay visible in Resolve
+        # (services.manual_alignment).
+        found.append(
+            _sheet_conflict(
+                ConflictType.ALIGNMENT_WARNING,
+                "Aligned to markers an operator placed or approved (folded or damaged "
+                "sheet). Check that the answers sit inside their bubbles.",
+            )
+        )
+    elif rules.flag_alignment_warnings and result.warnings:
         found.append(
             _sheet_conflict(
                 ConflictType.ALIGNMENT_WARNING,
@@ -605,6 +616,11 @@ def _detect_sheet_conflicts(
             )
         )
     return found
+
+
+_MANUAL_MARKERS = "MANUAL_MARKERS"
+"""The engine's warning for an operator-aligned sheet
+(:attr:`omr_scanner.imaging.models.AlignmentWarning.MANUAL_MARKERS`)."""
 
 
 def _sheet_conflict(

@@ -125,6 +125,7 @@ from omr_scanner.gui.review.live_queue import (
     QueueSummary,
     summary_counts,
 )
+from omr_scanner.gui.review.marker_placement import MarkerPlacementBar
 from omr_scanner.gui.review.operational import (
     ConfirmSuggestionDialog,
     FilePanel,
@@ -140,7 +141,13 @@ from omr_scanner.gui.review.rescan import (
     RescanPanel,
     SheetPanel,
 )
-from omr_scanner.gui.review.worker import OriginalImageWorker, SheetBundle, SheetWorker
+from omr_scanner.gui.review.worker import (
+    ManualRereadWorker,
+    MarkerEstimateWorker,
+    OriginalImageWorker,
+    SheetBundle,
+    SheetWorker,
+)
 from omr_scanner.gui.scan.preview import ScanPreviewView
 from omr_scanner.gui.session_context import read_session, session_context_html
 from omr_scanner.gui.theme import (
@@ -160,6 +167,7 @@ from omr_scanner.services import (
     ConflictRecord,
     FieldEdit,
     FieldShape,
+    MarkerView,
     ReviewError,
     UndoTarget,
     accept_machine_value,
@@ -176,6 +184,7 @@ from omr_scanner.services import (
     list_conflicts,
     load_summary,
     load_template,
+    manual_alignment,
     map_canonical_to_source,
     project_sets,
     provenance_for,
@@ -527,6 +536,8 @@ class ResolvePage(WorkflowPage):
     auto_advance_changed = Signal(bool)
     lifecycle_changed = Signal(int)
     rescan_import_requested = Signal(str, list)
+    manual_alignment_applied = Signal(int)
+    """A sheet was re-read with operator-placed markers (its scan id)."""
 
     def __init__(self, spec: WorkflowPageSpec, parent: QWidget | None = None) -> None:
         super().__init__(spec, parent, expand=True, show_summary=False, compact=True)
@@ -535,7 +546,10 @@ class ResolvePage(WorkflowPage):
 
         self.state = ResolvePageState()
         self._worker: SheetWorker | OriginalImageWorker | None = None
-        self._workers: list[SheetWorker | OriginalImageWorker] = []
+        self._workers: list[
+            SheetWorker | OriginalImageWorker | MarkerEstimateWorker | ManualRereadWorker
+        ] = []
+        self._estimated_point: tuple[float, float] | None = None
         self._loaded_scan_id: int | None = None
         self._overlay_conflict: ConflictRecord | None = None
         """The conflict the views were last drawn for; an overlay toggle redraws it."""
@@ -1061,6 +1075,14 @@ class ResolvePage(WorkflowPage):
         self.original_note.setObjectName("originalSheetNote")
         self.original_note.setWordWrap(True)
         original_layout.addWidget(self.original_note)
+        # Folded sheets: place (or approve an estimate of) the four alignment
+        # markers here and re-read the sheet with them.
+        self.marker_bar = MarkerPlacementBar()
+        self.marker_bar.points_changed.connect(self._draw_placed_markers)
+        self.marker_bar.estimate_requested.connect(self._estimate_markers)
+        self.marker_bar.apply_requested.connect(self._apply_placed_markers)
+        self.original_view.clicked_scene_point.connect(self.marker_bar.add_point)
+        original_layout.addWidget(self.marker_bar)
         self.view_tabs.addTab(original_tab, "Original scan")
 
         # What the rectified views draw besides the disputed field: the four
@@ -2463,7 +2485,12 @@ class ResolvePage(WorkflowPage):
             # The previous sheet is still loading; it will be superseded when
             # this one arrives, and cancelling a decode mid-flight buys nothing.
             self._worker.ready.disconnect()
-        worker = SheetWorker(Path(source), self.state.template, self)
+        worker = SheetWorker(
+            Path(source),
+            self.state.template,
+            self,
+            manual_markers=manual_alignment.stored_manual_markers(database, conflict.scan_id),
+        )
         worker.ready.connect(self._on_sheet_ready)
         self._worker = worker
         # Tracked until it finishes. A superseded loader is still a running
@@ -2478,6 +2505,10 @@ class ResolvePage(WorkflowPage):
     def _on_sheet_ready(self, bundle: SheetBundle) -> None:
         """Adopt a freshly loaded sheet. Runs on the GUI thread."""
         self.state.bundle = bundle
+        self.marker_bar.reset()
+        self.marker_bar.setEnabled(bundle.original is not None)
+        if bundle.original is not None:
+            self.marker_bar.set_image_extent(bundle.original.width, bundle.original.height)
         conflict = self.current_conflict()
         self._loaded_scan_id = conflict.scan_id if conflict is not None else None
         if conflict is not None:
@@ -2537,6 +2568,11 @@ class ResolvePage(WorkflowPage):
             self.original_view.set_overlay_visible(zones=False, bubbles=False, empty=False)
             self.original_view.fit_to_window()
             self._describe_original_location(conflict)
+            if result is not None and result.manual_markers:
+                self.original_note.setText(
+                    "Manually aligned: this sheet was read with alignment markers an "
+                    "operator placed or approved. " + self.original_note.text()
+                )
         else:
             self.original_view.clear()
             reason = bundle.error or "The original scan could not be decoded."
@@ -2696,6 +2732,155 @@ class ResolvePage(WorkflowPage):
             return
         left, top, right, bottom = bounds_of(bubbles)
         self.zoom_view.focus_on(QRectF(left, top, right - left, bottom - top))
+
+    # ------------------------------------------------------------------
+    # Manual alignment of a folded sheet
+    # ------------------------------------------------------------------
+    def _draw_placed_markers(self) -> None:
+        """Draw the placed (or estimated) markers on the original scan.
+
+        The original view's scene is the scan's own pixels, so a marker is drawn
+        with its source position as both its "detected" and "expected" point.
+        """
+        bar = self.marker_bar
+        view = self.original_view
+        if not bar.placing or not bar.points:
+            view.set_overlay((), (), ())
+            view.set_overlay_visible(zones=False, bubbles=False, empty=False, markers=False)
+            return
+        estimated = bar.estimated_corner
+        markers = tuple(
+            MarkerView(
+                role=(
+                    f"{index + 1} estimated"
+                    if estimated and point == self._estimated_point
+                    else str(index + 1)
+                ),
+                x=point[0],
+                y=point[1],
+                score=1.0,
+                canonical_x=point[0],
+                canonical_y=point[1],
+                expected_x=point[0],
+                expected_y=point[1],
+            )
+            for index, point in enumerate(bar.points)
+        )
+        view.set_overlay((), (), markers)
+        view.set_overlay_visible(zones=False, bubbles=False, empty=False, markers=True)
+
+    def _current_source_path(self) -> Path | None:
+        """The loaded sheet's file, when its original image is on screen."""
+        bundle = self.state.bundle
+        return bundle.path if bundle is not None and bundle.original is not None else None
+
+    def _estimate_markers(self) -> None:
+        """Detect the visible markers in the background and complete a fourth."""
+        path = self._current_source_path()
+        if path is None or self.state.template is None:
+            return
+        worker = MarkerEstimateWorker(path, self.state.template, self)
+        worker.ready.connect(self._on_markers_estimated)
+        self._workers = [item for item in self._workers if item.isRunning()]
+        self._workers.append(worker)
+        self.marker_bar.set_busy(True, "Looking for the alignment markers...")
+        worker.start()
+
+    def _on_markers_estimated(self, outcome: object) -> None:
+        """Show an automatic estimate for the operator to check."""
+        self.marker_bar.set_busy(False)
+        if isinstance(outcome, str):
+            self.marker_bar.set_status(outcome)
+            return
+        if not isinstance(outcome, manual_alignment.MarkerEstimate):
+            return
+        corners = [c for c in manual_alignment.IMAGE_CORNERS if c in outcome.points]
+        estimated = outcome.points.get(outcome.estimated) if outcome.estimated else None
+        self._estimated_point = estimated
+        if outcome.top_side is not None:
+            self.marker_bar.set_top_side(outcome.top_side)
+        self.marker_bar.set_points(
+            [outcome.points[c] for c in corners],
+            estimated=estimated,
+            estimated_corner=outcome.estimated,
+        )
+        self.marker_bar.set_status(outcome.message())
+
+    def _apply_placed_markers(self) -> None:
+        """Confirm, then re-read the sheet with the placed markers."""
+        conflict = self.current_conflict()
+        bar = self.marker_bar
+        database = self.database
+        template = self.state.template
+        if conflict is None or database is None or template is None or len(bar.points) != 4:
+            return
+        if not self.state.reviewer:
+            bar.set_status("Set the operator name first: the approval is recorded against it.")
+            return
+        if not self._confirm_placed_markers():
+            return
+
+        scan_id = conflict.scan_id
+        points = bar.points
+        top_side = bar.top_side()
+        reviewer = self.state.reviewer
+        estimated = bar.estimated_corner
+
+        def reread() -> object:
+            return manual_alignment.reread_with_markers(
+                database,
+                scan_id=scan_id,
+                template=template,
+                points=points,
+                top_side=top_side,
+                reviewer=reviewer,
+                estimated_corner=estimated,
+            )
+
+        worker = ManualRereadWorker(reread, self)
+        worker.done.connect(lambda message: self._on_manual_reread(scan_id, message))
+        self._workers = [item for item in self._workers if item.isRunning()]
+        self._workers.append(worker)
+        bar.set_busy(True, "Re-reading the sheet with the placed markers...")
+        worker.start()
+
+    def _confirm_placed_markers(self) -> bool:
+        """Ask the operator to approve the re-read. Separate so tests can answer it."""
+        bar = self.marker_bar
+        box = QMessageBox(self)
+        box.setObjectName("approveMarkersDialog")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Re-read with these markers?")
+        box.setText(
+            "Re-read this sheet aligned to the four markers shown? "
+            f"{bar.top_side().label}."
+        )
+        box.setInformativeText(
+            ("One marker was estimated from the other three. " if bar.estimated_corner else "")
+            + "The answers will count, but the sheet stays flagged as manually "
+            f"aligned and the approval is recorded against {self.state.reviewer}."
+        )
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        approve = box.addButton("Approve and re-read", QMessageBox.ButtonRole.AcceptRole)
+        box.exec()
+        return box.clickedButton() is approve
+
+    def _on_manual_reread(self, scan_id: int, message: str) -> None:
+        """Adopt the re-read: refresh the queue, or say why nothing changed."""
+        self.marker_bar.set_busy(False)
+        if message:
+            self.marker_bar.set_status(message)
+            return
+        self.marker_bar.reset()
+        self._loaded_scan_id = None
+        self.state.bundle = None
+        self.refresh_queue()
+        self.marker_bar.set_status(
+            "Re-read with the placed markers. The sheet stays flagged as manually aligned."
+        )
+        self.manual_alignment_applied.emit(scan_id)
+        # Its values changed, so every stage that reads them redraws.
+        self.lifecycle_changed.emit(scan_id)
 
     def _describe_original_location(self, conflict: ConflictRecord) -> None:
         """Say where on the *original* scan the disputed field sits.

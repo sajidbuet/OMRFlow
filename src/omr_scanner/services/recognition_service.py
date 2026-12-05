@@ -76,7 +76,7 @@ from omr_scanner.domain.scan_quality import (
 )
 from omr_scanner.domain.template import IgnoredFieldDefinition
 from omr_scanner.errors import ImagingError, OMRScannerError
-from omr_scanner.imaging.alignment import align_sheet
+from omr_scanner.imaging.alignment import align_sheet, align_sheet_with_markers
 from omr_scanner.imaging.geometry import apply_transform
 from omr_scanner.imaging.metrics import (
     BubbleMeasurement,
@@ -392,7 +392,17 @@ def _measure_sheet(
     source_height, source_width = int(image.shape[0]), int(image.shape[1])
 
     try:
-        alignment = align_sheet(image, config=alignment_config_from_template(template))
+        alignment_config = alignment_config_from_template(template)
+        if options.manual_markers:
+            values = options.manual_markers
+            alignment = align_sheet_with_markers(
+                image,
+                tuple(Point(x=values[i], y=values[i + 1]) for i in range(0, 8, 2)),
+                quarter_turns=options.manual_quarter_turns,
+                config=alignment_config,
+            )
+        else:
+            alignment = align_sheet(image, config=alignment_config)
     except ImagingError as exc:
         _LOGGER.info("Scan %s failed registration (%s): %s", path.name, exc.code, exc)
         clock.mark("register")
@@ -583,6 +593,7 @@ def _decide_and_build(
         scan_quality=geometry,
         timings=timings,
         source_transform=_inverse_transform(measured.alignment),
+        manual_markers=options.manual_markers,
     )
 
     _LOGGER.info(

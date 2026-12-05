@@ -72,7 +72,9 @@ from omr_scanner.imaging.models import (
     AlignmentMetrics,
     AlignmentResult,
     AlignmentWarning,
+    BoundingBox,
     MarkerCandidate,
+    OrientationResult,
     Point,
     RegistrationMarkerDetection,
     RejectedCandidate,
@@ -250,6 +252,127 @@ def align_sheet(
         metrics=metrics,
         warnings=warnings,
         diagnostics=diagnostics,
+    )
+
+
+def align_sheet_with_markers(
+    image: NDArray[np.uint8],
+    marker_points: Sequence[Point],
+    *,
+    quarter_turns: int = 0,
+    config: AlignmentConfig | None = None,
+) -> AlignmentResult:
+    """Normalise a scan using marker centres an operator supplied.
+
+    The fallback for a sheet :func:`align_sheet` cannot register - typically a
+    folded corner that hides or distorts one marker. Detection, selection and
+    orientation are skipped: ``marker_points`` *are* the four corner markers,
+    already in :data:`~omr_scanner.imaging.models.CANONICAL_CORNER_ORDER`, and
+    ``quarter_turns`` only records how the page lay. Everything after that is
+    :func:`align_sheet`'s own pipeline: the same page-quadrilateral checks, the
+    same homography and the same warp, so the page is measured exactly as a
+    detected one would be.
+
+    The result always carries :attr:`AlignmentWarning.MANUAL_MARKERS`, so a
+    manually aligned sheet can never pass as an ordinary one.
+
+    Raises:
+        ImageValidationError: ``image`` is not a usable 8-bit image.
+        InvalidPageGeometryError: The four points cannot bound a page.
+        AlignmentTransformError: The homography could not be computed.
+        ValueError: Not exactly four points, or ``quarter_turns`` not 0-3.
+    """
+    if len(marker_points) != len(CANONICAL_CORNER_ORDER):
+        raise ValueError(f"Expected four marker points, received {len(marker_points)}")
+    if quarter_turns not in (0, 1, 2, 3):
+        raise ValueError("quarter_turns must be 0, 1, 2 or 3")
+    started = time.perf_counter()
+    active = config if config is not None else AlignmentConfig()
+
+    validated = validate_image(image, config=active.preprocessing)
+    source_height, source_width = int(validated.shape[0]), int(validated.shape[1])
+    ordered_points = tuple(Point(x=float(p.x), y=float(p.y)) for p in marker_points)
+
+    source_area = float(source_width * source_height)
+    aspect_deviation = validate_page_quadrilateral(
+        ordered_points,
+        image_area_px=source_area,
+        expected_aspect_ratio=active.expected_quadrilateral_aspect_ratio,
+        config=active.geometry,
+    )
+    targets = active.canonical_marker_points()
+    transform = perspective_transform(ordered_points, targets)
+    inverse = invert_transform(transform)
+    normalized = _warp(validated, transform=transform, config=active)
+
+    markers = tuple(
+        RegistrationMarkerDetection(
+            role=role,
+            candidate=_placed_candidate(point),
+            score=1.0,
+            breakdown={"manual": 1.0},
+        )
+        for role, point in zip(CANONICAL_CORNER_ORDER, ordered_points, strict=True)
+    )
+    orientation = OrientationResult(
+        quarter_turns=quarter_turns,
+        confidence=1.0,
+        margin=1.0,
+        marker_center=None,
+        marker_box=None,
+        assumed=False,
+    )
+    errors = reprojection_errors(transform, ordered_points, targets)
+    metrics = AlignmentMetrics(
+        candidate_count=0,
+        rejected_count=0,
+        marker_scores={marker.role: marker.score for marker in markers},
+        min_marker_score=1.0,
+        quadrilateral_area_ratio=polygon_area(ordered_points) / source_area,
+        source_aspect_ratio=quadrilateral_aspect_ratio(ordered_points),
+        expected_aspect_ratio=active.expected_quadrilateral_aspect_ratio,
+        aspect_ratio_deviation=aspect_deviation,
+        min_marker_separation_px=min(pairwise_distances(ordered_points)),
+        orientation_confidence=1.0,
+        orientation_margin=1.0,
+        mean_reprojection_error_px=float(np.mean(errors)),
+        max_reprojection_error_px=float(np.max(errors)),
+        working_scale=1.0,
+        elapsed_seconds=time.perf_counter() - started,
+    )
+    warnings: list[AlignmentWarning] = [AlignmentWarning.MANUAL_MARKERS]
+    if abs(aspect_deviation) > active.geometry.aspect_ratio_warning_deviation:
+        warnings.append(AlignmentWarning.ASPECT_RATIO_DEVIATION)
+    if metrics.max_reprojection_error_px > active.geometry.max_reprojection_error_px:
+        warnings.append(AlignmentWarning.LARGE_REPROJECTION_ERROR)
+
+    return AlignmentResult(
+        normalized_image=normalized,
+        original_width=source_width,
+        original_height=source_height,
+        canonical_width=active.canonical_width,
+        canonical_height=active.canonical_height,
+        corner_markers=markers,
+        orientation=orientation,
+        transform_matrix=transform,
+        inverse_transform_matrix=inverse,
+        metrics=metrics,
+        warnings=tuple(warnings),
+    )
+
+
+def _placed_candidate(point: Point) -> MarkerCandidate:
+    """A zero-size stand-in for a marker the operator placed rather than measured."""
+    return MarkerCandidate(
+        center=point,
+        bounding_box=BoundingBox(x=point.x, y=point.y, width=0.0, height=0.0),
+        area_px=0.0,
+        area_ratio=0.0,
+        aspect_ratio=1.0,
+        rectangularity=1.0,
+        solidity=1.0,
+        fill_ratio=1.0,
+        extent=1.0,
     )
 
 

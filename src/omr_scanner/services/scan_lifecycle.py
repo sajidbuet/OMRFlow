@@ -1081,6 +1081,37 @@ def defer_scan(
     return case
 
 
+def record_manual_alignment(
+    database: ProjectDatabase,
+    scan_id: int,
+    *,
+    batch_id: str,
+    reviewer: str,
+    points: str,
+    detail: str,
+) -> None:
+    """Append the audit entry for a sheet re-read with operator-placed markers.
+
+    Written by :func:`omr_scanner.services.manual_alignment.reread_with_markers`
+    after the new result is stored, so the ledger names who approved the
+    alignment every answer on that sheet now rests on.
+
+    Raises:
+        omr_scanner.services.review_store.ReviewError: No reviewer.
+    """
+    name = review_store.validate_reviewer(reviewer)
+    with database.session() as session:
+        _append_event(
+            session,
+            scan_id=scan_id,
+            batch_id=batch_id,
+            action=LifecycleAction.MANUALLY_ALIGNED,
+            reviewer=name,
+            new_value=points,
+            detail=detail,
+        )
+
+
 def restore_scan(
     database: ProjectDatabase, scan_id: int, *, reviewer: str, note: str = ""
 ) -> None:
@@ -3085,6 +3116,7 @@ __all__ = [
     "processed_sheets",
     "quarantine_root",
     "record_incomplete_export",
+    "record_manual_alignment",
     "reject_scan",
     "remove_replacement",
     "removed_images",

@@ -1,0 +1,181 @@
+"""Resolve: aligning a folded sheet by hand from the Original-scan tab.
+
+The sheet's top-right marker is missing, so it arrives as a registration
+failure. The reviewer either asks for an estimate of the fourth marker or
+clicks all four, approves, and the sheet is re-read and stays flagged.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import cv2
+import pytest
+from tests.conftest import build_answer_sheet_template, marked_sheet_spec
+
+from omr_scanner.domain.review import ConflictType
+from omr_scanner.domain.template import MarkerRole
+from omr_scanner.gui.pages import WORKFLOW_PAGES
+from omr_scanner.gui.review.page import ResolvePage
+from omr_scanner.imaging.synthetic import SyntheticSheetSpec, render_sheet
+from omr_scanner.services import batch_store, review_store
+from omr_scanner.services.batch_processor import process_batch
+from omr_scanner.services.recognition_service import recognise_scan
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from pathlib import Path
+
+    from omr_scanner.services import ProjectSession
+
+SHEET_TIMEOUT_MS = 120_000
+REVIEWER = "Alignment Reviewer"
+
+
+def _marks(roll: str) -> dict:
+    return {
+        "roll_number": dict(enumerate(roll)),
+        "set_code": {0: "A"},
+        "questions_0": dict.fromkeys(range(10), "B"),
+        "questions_1": dict.fromkeys(range(10), "C"),
+    }
+
+
+@pytest.fixture
+def template():
+    return build_answer_sheet_template()
+
+
+@pytest.fixture
+def folded_batch(project_session: ProjectSession, template, tmp_path: Path):
+    scans = tmp_path / "scans"
+    scans.mkdir()
+    clean = scans / "clean.png"
+    folded = scans / "folded.png"
+    cv2.imwrite(str(clean), render_sheet(marked_sheet_spec(template, _marks("170502"))).image)
+    spec = marked_sheet_spec(
+        template,
+        _marks("170503"),
+        base=SyntheticSheetSpec(omit_markers=frozenset({MarkerRole.TOP_RIGHT})),
+    )
+    cv2.imwrite(str(folded), render_sheet(spec).image)
+    database = project_session.database
+    paths = [clean, folded]
+    batch_id = batch_store.create_batch(
+        database, paths, identity=batch_store.BatchIdentity.of(template)
+    )
+    report = process_batch(paths, template, workers=1)
+    batch_store.record_results(database, batch_id, report.processed, template=template)
+    batch_store.finalise_batch(database, batch_id)
+    true_markers = [(m.x, m.y) for m in recognise_scan(clean, template).markers]
+    return batch_id, true_markers
+
+
+@pytest.fixture
+def page(qtbot, project_session: ProjectSession, template, folded_batch, monkeypatch):
+    spec = next(item for item in WORKFLOW_PAGES if item.key == "resolve")
+    review_page = ResolvePage(spec)
+    qtbot.addWidget(review_page)
+    review_page.on_project_changed(project_session)
+    review_page.set_reviewer(REVIEWER)
+    assert review_page.load_batch(folded_batch[0], template) is True
+    monkeypatch.setattr(review_page, "_confirm_placed_markers", lambda: True)
+    yield review_page
+    review_page.close()
+
+
+def _select_registration_failure(qtbot, page: ResolvePage) -> None:
+    for row, conflict in enumerate(page.state.conflicts):
+        if conflict.conflict_type is ConflictType.REGISTRATION_FAILED:
+            with qtbot.waitSignal(page.sheet_ready, timeout=SHEET_TIMEOUT_MS):
+                page.queue_table.selectRow(row)
+            return
+    raise AssertionError("no registration failure in the queue")
+
+
+def _types(page: ResolvePage, batch_id: str) -> set[ConflictType]:
+    return {
+        item.conflict_type for item in review_store.list_conflicts(page.database, batch_id)
+    }
+
+
+class TestManualAlignment:
+    def test_placement_is_hidden_until_asked_for(self, qtbot, page: ResolvePage):
+        _select_registration_failure(qtbot, page)
+        bar = page.marker_bar
+        assert bar.isEnabled()
+        assert not bar.placing
+        assert bar.apply_button.isHidden()
+
+    def test_an_approved_estimate_re_reads_the_sheet(
+        self, qtbot, page: ResolvePage, folded_batch
+    ):
+        batch_id, _true = folded_batch
+        _select_registration_failure(qtbot, page)
+        bar = page.marker_bar
+        bar.estimate_button.click()
+        qtbot.waitUntil(lambda: len(bar.points) == 4, timeout=SHEET_TIMEOUT_MS)
+
+        assert bar.placing
+        assert bar.estimated_corner == "top_right"
+        assert page.original_view._overlay.show_markers is True
+        assert len(page.original_view._overlay._markers) == 4
+        assert bar.apply_button.isEnabled()
+
+        with qtbot.waitSignal(page.manual_alignment_applied, timeout=SHEET_TIMEOUT_MS):
+            bar.apply_button.click()
+
+        types = _types(page, batch_id)
+        assert ConflictType.REGISTRATION_FAILED not in types
+        assert ConflictType.ALIGNMENT_WARNING in types
+
+        # Opening it again reuses the stored markers: rectified, and flagged.
+        row = next(
+            index
+            for index, item in enumerate(page.state.conflicts)
+            if item.conflict_type is ConflictType.ALIGNMENT_WARNING
+        )
+        page.queue_table.clearSelection()
+        with qtbot.waitSignal(page.sheet_ready, timeout=SHEET_TIMEOUT_MS):
+            page.queue_table.selectRow(row)
+        assert page.state.bundle.result.preview is not None
+        assert page.original_note.text().startswith("Manually aligned")
+
+    def test_clicked_markers_in_any_order_re_read_the_sheet(
+        self, qtbot, page: ResolvePage, folded_batch
+    ):
+        batch_id, true_markers = folded_batch
+        _select_registration_failure(qtbot, page)
+        bar = page.marker_bar
+        bar.place_button.click()
+        for x, y in reversed(true_markers):
+            page.original_view.clicked_scene_point.emit(x, y)
+        assert len(bar.points) == 4
+        assert bar.estimated_corner == ""
+
+        with qtbot.waitSignal(page.manual_alignment_applied, timeout=SHEET_TIMEOUT_MS):
+            bar.apply_button.click()
+        assert ConflictType.REGISTRATION_FAILED not in _types(page, batch_id)
+
+    def test_a_click_near_a_point_moves_it(self, qtbot, page: ResolvePage, folded_batch):
+        _batch_id, true_markers = folded_batch
+        _select_registration_failure(qtbot, page)
+        bar = page.marker_bar
+        bar.place_button.click()
+        x, y = true_markers[0]
+        page.original_view.clicked_scene_point.emit(x, y)
+        page.original_view.clicked_scene_point.emit(x + 5, y + 5)
+        assert bar.points == ((x + 5, y + 5),)
+
+    def test_wrong_points_are_refused_and_nothing_changes(
+        self, qtbot, page: ResolvePage, folded_batch
+    ):
+        batch_id, _true = folded_batch
+        _select_registration_failure(qtbot, page)
+        bar = page.marker_bar
+        bar.place_button.click()
+        for x, y in ((10, 10), (400, 10), (400, 400), (10, 400)):
+            page.original_view.clicked_scene_point.emit(x, y)
+        bar.apply_button.click()
+        qtbot.waitUntil(lambda: bar.apply_button.isEnabled(), timeout=SHEET_TIMEOUT_MS)
+        qtbot.waitUntil(lambda: "could not" in bar.status_label.text(), timeout=SHEET_TIMEOUT_MS)
+        assert ConflictType.REGISTRATION_FAILED in _types(page, batch_id)

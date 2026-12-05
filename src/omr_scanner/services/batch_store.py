@@ -1030,6 +1030,48 @@ def resumable_scans_window(
     return tuple((int(index), Path(str(path))) for index, path in rows)
 
 
+@dataclass(frozen=True, slots=True)
+class ScanRowFacts:
+    """The parts of one scan's row a single-sheet re-read needs to keep."""
+
+    scan_id: int
+    batch_id: str
+    source_path: str
+    output_name: str
+    output_path: str
+    copied: bool
+
+
+def scan_row_facts(database: ProjectDatabase, scan_id: int) -> ScanRowFacts | None:
+    """Return one scan's batch, source and output facts, or ``None``."""
+    with database.session() as session:
+        row = session.get(BatchScan, scan_id)
+        if row is None:
+            return None
+        return ScanRowFacts(
+            scan_id=row.scan_id,
+            batch_id=row.batch_id,
+            source_path=row.source_path,
+            output_name=row.output_name or "",
+            output_path=row.output_path or "",
+            copied=bool(row.copied),
+        )
+
+
+def result_payload(database: ProjectDatabase, scan_id: int) -> dict[str, Any] | None:
+    """Return one scan's stored result as plain data, or ``None`` when it has none."""
+    with database.session() as session:
+        row = session.get(BatchScan, scan_id)
+        text = row.result_json if row is not None else ""
+    if not text:
+        return None
+    try:
+        payload = json.loads(text)
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
 def scan_paths(database: ProjectDatabase, batch_id: str) -> tuple[Path, ...]:
     """Return every scan in the batch, in batch order.
 
