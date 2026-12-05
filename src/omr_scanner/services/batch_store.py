@@ -1148,8 +1148,14 @@ def completed_results(
     return tuple(results)
 
 
+_IN_CLAUSE_CHUNK = 900
+"""Scan ids per ``IN (...)`` query: under SQLite's bound-parameter limit."""
+
+
 def results_by_scan(
-    database: ProjectDatabase, batch_id: str
+    database: ProjectDatabase,
+    batch_id: str,
+    scan_ids: frozenset[int] | set[int] | None = None,
 ) -> dict[int, ScanResult]:
     """Rebuild every finished scan's result, keyed by its durable scan id.
 
@@ -1161,14 +1167,32 @@ def results_by_scan(
     A row whose stored JSON cannot be decoded is skipped with a log line rather
     than raising - one unreadable record must not cost the other 9,999.
     """
+    # Reading and decoding the JSON is the whole cost: a caller wanting some
+    # sheets (``scan_ids``) does not pay for the rest of the batch.
+    columns = (BatchScan.scan_id, BatchScan.filename, BatchScan.result_json)
+    payloads: list[tuple[int, str, str]] = []
     with database.session() as session:
-        rows = session.scalars(
-            select(BatchScan)
-            .where(BatchScan.batch_id == batch_id)
-            .where(BatchScan.result_json != "")
-            .order_by(BatchScan.batch_index)
-        ).all()
-        payloads = [(row.scan_id, row.filename, row.result_json) for row in rows]
+        if scan_ids is None:
+            chunks: list[list[int] | None] = [None]
+        else:
+            ordered = sorted(scan_ids)
+            chunks = [
+                ordered[start : start + _IN_CLAUSE_CHUNK]
+                for start in range(0, len(ordered), _IN_CLAUSE_CHUNK)
+            ]
+        for chunk in chunks:
+            statement = (
+                select(*columns)
+                .where(BatchScan.batch_id == batch_id)
+                .where(BatchScan.result_json != "")
+                .order_by(BatchScan.batch_index)
+            )
+            if chunk is not None:
+                statement = statement.where(BatchScan.scan_id.in_(chunk))
+            payloads.extend(
+                (scan_id, filename, payload)
+                for scan_id, filename, payload in session.execute(statement)
+            )
 
     found: dict[int, ScanResult] = {}
     for scan_id, filename, payload in payloads:

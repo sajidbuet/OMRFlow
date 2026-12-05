@@ -2229,12 +2229,25 @@ class ResolvePage(WorkflowPage):
         breakdown = " &middot; ".join(
             f"{ConflictType(kind).label}: {count}" for kind, count in biggest
         )
-        self.summary_breakdown.setText(
-            f"<span style='color:{Color.TEXT_TERTIARY};font-size:9pt;'>"
-            f"{breakdown}</span>"
+        text = (
+            f"<span style='color:{Color.TEXT_TERTIARY};font-size:9pt;'>{breakdown}</span>"
             if breakdown
             else ""
         )
+        # The queue lists one page. Sorted by Student ID, for instance, sheets
+        # with no ID (registration failures) fall past it, so say the list is
+        # cut short rather than let it look complete.
+        if (
+            not self.files_mode
+            and self.state_filter.currentText() != FILTER_RESCAN
+            and len(self.state.conflicts) >= QUEUE_PAGE_SIZE
+        ):
+            text += (
+                f"<br><span style='color:{Color.STATUS_BUSY};'>Listing the first "
+                f"{QUEUE_PAGE_SIZE} in this order - narrow the list with Type or "
+                "search to see the rest.</span>"
+            )
+        self.summary_breakdown.setText(text)
 
     def source_path_at_row(self, row: int) -> Path | None:
         """The scan file behind queue row ``row``, in whichever view is showing."""

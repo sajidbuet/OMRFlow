@@ -824,10 +824,13 @@ def _placements(
     target = identity.logical(set_code)
     readings = _batch_readings(database, batch_id)
     cases = readings.cases
+    # Computed once: the property walks every sheet of the session, and
+    # asking it per scan made placing a 6,400-sheet cohort quadratic.
+    elsewhere = readings.elsewhere
     placements: dict[int, tuple[ScriptSetPlacement, str]] = {}
     for scan_id, found in readings.set_codes.items():
         code = found.value
-        if scan_id in readings.elsewhere:
+        if scan_id in elsewhere:
             placements[scan_id] = (ScriptSetPlacement.COUNTED_ELSEWHERE, code)
             continue
         case = cases.get(scan_id)

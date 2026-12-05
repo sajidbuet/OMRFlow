@@ -221,3 +221,16 @@ class TestStaleSheetLoads:
 
         assert "Wait for this sheet" in bar.status_label.text()
         assert ConflictType.REGISTRATION_FAILED in _types(page, batch_id)
+
+
+class TestQueuePageNotice:
+    def test_a_cut_short_queue_says_so(self, page: ResolvePage, monkeypatch):
+        """Sorted by Student ID, sheets with no ID can fall past the page."""
+        import omr_scanner.gui.review.page as page_module
+
+        page.refresh_queue()
+        assert "Listing the first" not in page.summary_breakdown.text()
+        monkeypatch.setattr(page_module, "QUEUE_PAGE_SIZE", 1)
+        page.refresh_queue()
+        assert len(page.state.conflicts) == 1
+        assert "Listing the first 1 " in page.summary_breakdown.text()

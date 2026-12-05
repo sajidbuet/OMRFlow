@@ -1704,11 +1704,12 @@ def session_possible_rescans(
     identities = {case.identity for case in cases.values() if case.identity}
     if not identities:
         return dict.fromkeys(cases, ())
-    readings = _project_readings(database, population.batches_holding(population.effective))
+    effective = population.effective  # a property that walks every sheet: once
+    readings = _project_readings(database, population.batches_holding(effective))
     wanted = {
         scan_id
         for scan_id, read in readings.identifiers.items()
-        if scan_id in population.effective and not read.unresolved and read.value in identities
+        if scan_id in effective and not read.unresolved and read.value in identities
     }
     with database.session() as session:
         taken = _replacement_ids(session)

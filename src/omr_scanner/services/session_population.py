@@ -811,9 +811,10 @@ def results_by_scan(
     wanted, batches = _per_batch(population_, scan_ids)
     found: dict[int, ScanResult] = {}
     for batch_id in batches:
-        for scan_id, result in batch_store.results_by_scan(database, batch_id).items():
-            if scan_id in wanted:
-                found[scan_id] = result
+        for scan_id, result in batch_store.results_by_scan(
+            database, batch_id, wanted
+        ).items():
+            found[scan_id] = result
     return found
 
 

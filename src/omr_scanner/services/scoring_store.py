@@ -782,8 +782,16 @@ def gather_inputs(
     roster_id: int,
     batch_id: str,
     template: OmrTemplate,
+    *,
+    working_scripts_only: bool = False,
 ) -> BatchInputs:
     """Read every authoritative input for a batch, once.
+
+    ``working_scripts_only`` reads answers only for the sheets this list's
+    candidates are marked from (:func:`~omr_scanner.services.scoring.working_script`)
+    instead of every sheet of the session. Showing one set's stored results
+    needs nothing else, and reading all 6,400 results once per set made
+    opening a real project take most of a minute.
 
     The answers come through Phase 6's
     :func:`~omr_scanner.services.review_store.effective_answers` and
@@ -802,6 +810,9 @@ def gather_inputs(
     # recorded, whichever batch of the session that is.
     population = session_population.population(database, batch_id)
     effective = population.effective
+    if working_scripts_only:
+        working = {working_script(entry)[0] for entry in entries}
+        effective = frozenset(scan for scan in effective if scan in working)
     results = session_population.results_by_scan(database, population, effective)
     decisions = session_population.effective_answers(database, population, template, effective)
     set_codes = session_population.effective_set_codes(database, population, effective)
@@ -1272,7 +1283,7 @@ def list_results(
     """
     batch_id = session_population.population_key(database, batch_id)
     current = (
-        gather_inputs(database, roster_id, batch_id, template)
+        gather_inputs(database, roster_id, batch_id, template, working_scripts_only=True)
         if template is not None
         else None
     )
