@@ -25,7 +25,7 @@ Why the spin-box test measures sub-control rectangles:
 from __future__ import annotations
 
 import pytest
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionSpinBox
 
@@ -159,6 +159,12 @@ class TestASpinBoxArrowsAreClickable:
     the `::up-button`/`::down-button` rules makes ten of these fail; measured
     on Fusion, nothing fails either way. A test that passes regardless of the
     bug is worse than one that says it did not run.
+
+    Re-measured on Qt 6.11 (windows11 style, 150 % display): the style-sheet
+    style now places the edit field from the button rect whatever the
+    padding, so the editor ends on the buttons' first column with or without
+    the rules - and that single shared column is all that overlaps. The test
+    therefore checks what a click on the arrows reaches.
     """
 
     @pytest.fixture(autouse=True)
@@ -214,8 +220,23 @@ class TestASpinBoxArrowsAreClickable:
 
         assert not up.isEmpty(), f"{field}: the up button has no area"
         assert not down.isEmpty(), f"{field}: the down button has no area"
-        assert not edit.intersects(up), f"{field}: the editor covers the up button"
-        assert not edit.intersects(down), f"{field}: the editor covers the down button"
+        # Qt 6.11's style-sheet style ends the edit field on the buttons'
+        # first column under every base style (windows11, windowsvista,
+        # Fusion) and every button rule tried, so one shared column is the
+        # floor. The bug this guards against was the editor spanning most of
+        # both arrows (14 px of a 24 px button): measure the overlap, and
+        # check what a click actually reaches across the rest of each button.
+        for name, button in (("up", up), ("down", down)):
+            overlap = edit.intersected(button)
+            assert overlap.isEmpty() or overlap.width() <= 1, (
+                f"{field}: the editor covers {overlap.width()} px of the {name} button"
+            )
+            line_edit = box.lineEdit()
+            for x in range(button.left() + 1, button.right() + 1):
+                hit = box.childAt(QPoint(x, button.center().y()))
+                assert hit is not line_edit, (
+                    f"{field}: a click at x={x} on the {name} arrow reaches the text"
+                )
 
     @pytest.mark.parametrize(
         "field", ["x_box", "y_box", "width_box", "height_box", "bubble_radius_box"]
