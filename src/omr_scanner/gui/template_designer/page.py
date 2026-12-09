@@ -772,10 +772,13 @@ class TemplateDesignerPage(WorkflowPage):
             update={"modified_at": datetime.now(UTC)}
         )
         if self._designer_state.reference_image_path is not None:
-            relative = os.path.relpath(
-                self._designer_state.reference_image_path, start=path.parent
+            to_save = to_save.model_copy(
+                update={
+                    "reference_image": _reference_image_link(
+                        self._designer_state.reference_image_path, path.parent
+                    )
+                }
             )
-            to_save = to_save.model_copy(update={"reference_image": relative})
 
         try:
             written = save_template(to_save, path)
@@ -1928,6 +1931,21 @@ def _slugify(name: str) -> str:
     """Turn a template name into a filesystem-safe filename stem."""
     safe = "".join(char if char.isalnum() or char in "-_ " else "_" for char in name)
     return safe.strip().replace(" ", "_") or "template"
+
+
+def _reference_image_link(image: Path, template_dir: Path) -> str:
+    """How a saved template refers to its reference image.
+
+    Relative to the template's folder, so a project folder can be moved or
+    copied with its templates; absolute when no relative path exists - on
+    Windows an image on another drive (a USB stick at ``E:`` while the
+    project is on ``D:``), where :func:`os.path.relpath` raises. The loader
+    joins either form onto the template's folder.
+    """
+    try:
+        return os.path.relpath(image, start=template_dir)
+    except ValueError:
+        return str(image.resolve())
 
 
 __all__ = ["TemplateDesignerPage"]

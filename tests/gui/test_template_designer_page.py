@@ -393,6 +393,31 @@ class TestSaveAndReload:
             opened_page._designer_state.reference_image_path.resolve()
         )
 
+    def test_a_reference_image_on_another_drive_is_saved_as_an_absolute_path(
+        self,
+        opened_page: TemplateDesignerPage,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        # Lab PC, 0.1.1 rc2: reference scan on E:, project on D: - relpath
+        # raised "path is on mount 'E:', start on mount 'D:'" and Save failed.
+        import omr_scanner.gui.template_designer.page as page_module
+
+        def cross_drive(*_args: object, **_kwargs: object) -> str:
+            raise ValueError("path is on mount 'E:', start on mount 'D:'")
+
+        monkeypatch.setattr(page_module.os.path, "relpath", cross_drive)
+        destination = tmp_path / "saved.omrt"
+
+        assert opened_page._save_to(destination) is True
+
+        from omr_scanner.services import load_template
+
+        reloaded = load_template(destination)
+        image = opened_page._designer_state.reference_image_path.resolve()
+        assert reloaded.reference_image == str(image)
+        assert (destination.parent / reloaded.reference_image).resolve() == image
+
     def test_loading_a_saved_template_restores_its_zones(
         self, opened_page: TemplateDesignerPage, tmp_path: Path
     ):

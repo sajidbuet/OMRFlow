@@ -12,6 +12,13 @@ produced them, because that is how the work was sequenced and how
 
 ## [Unreleased]
 
+### Fixed
+
+- **Saving a template failed** ("path is on mount 'E:', start on mount 'D:'")
+  when its reference scan was on a different drive from the template, e.g.
+  the scan on a USB stick and the project on `D:`. The template now records
+  that image by its absolute path; on the same drive it stays relative.
+
 ## [0.1.1-alpha.2] - 2026-12-05
 
 Alpha prerelease from an end-to-end run of the GUI on 6,400 real scanned
