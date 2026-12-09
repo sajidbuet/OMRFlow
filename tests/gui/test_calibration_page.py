@@ -42,6 +42,7 @@ from PySide6.QtCore import QObject
 from tests.conftest import build_answer_sheet_template, render_marked_sheet
 
 from omr_scanner.domain.geometry import NormalizedPoint
+from omr_scanner.gui.calibration import page as page_module
 from omr_scanner.gui.calibration.page import CalibrationPage
 from omr_scanner.gui.main_window import MainWindow
 from omr_scanner.gui.pages import WORKFLOW_PAGES
@@ -815,3 +816,82 @@ class TestJMiscalibrationIsFlagged:
         # The confirmation dialog itself states the true (failed) status -
         # nothing here silently launders it into a pass.
         assert any("failed" in text.lower() for text in seen)
+
+
+# ----------------------------------------------------------------------
+# Stopping a run, and large samples (lab request, 0.1.1-alpha.3)
+# ----------------------------------------------------------------------
+class TestStoppingARun:
+    def test_stop_is_only_available_while_running(
+        self, loaded_page: CalibrationPage, write_sheet
+    ):
+        loaded_page.add_scan_paths([write_sheet()])
+        assert not loaded_page.stop_button.isEnabled()
+
+    def test_stop_ends_the_run_and_keeps_what_was_tested(
+        self, qtbot, loaded_page: CalibrationPage, write_sheet
+    ):
+        sheet = write_sheet()
+        loaded_page.add_scan_paths(
+            [sheet] + [write_sheet() for _ in range(5)]
+        )
+        with qtbot.waitSignal(loaded_page.run_finished, timeout=WORKER_TIMEOUT_MS):
+            assert loaded_page.run_all() is True
+            assert loaded_page.stop_button.isEnabled()
+            loaded_page.stop_run()
+        tested = sum(entry.report is not None for entry in loaded_page.state.entries)
+        assert 0 <= tested < 6
+        assert loaded_page.calibration_status_label.text().startswith("Stopped:")
+        assert not loaded_page.stop_button.isEnabled()
+        assert loaded_page.run_all_button.isEnabled()
+
+    def test_a_finished_run_shows_every_row(
+        self, qtbot, loaded_page: CalibrationPage, write_sheet
+    ):
+        loaded_page.add_scan_paths([write_sheet(), write_sheet(), write_sheet()])
+        with qtbot.waitSignal(loaded_page.run_finished, timeout=WORKER_TIMEOUT_MS):
+            loaded_page.run_all()
+        assert loaded_page.sample_table.rowCount() == 3
+        assert all(
+            loaded_page.sample_table.item(row, 5).text() != "Not run" for row in range(3)
+        )
+        assert "Calibration sample: 3 scan(s)" in loaded_page.sample_summary_label.text()
+
+
+class TestALargeSample:
+    @pytest.fixture
+    def many(self, tmp_path: Path) -> Path:
+        folder = tmp_path / "many"
+        folder.mkdir()
+        for index in range(page_module.LARGE_SAMPLE_WARNING + 20):
+            (folder / f"scan_{index:04d}.png").write_bytes(b"")
+        return folder
+
+    def test_adding_more_than_the_limit_asks_and_can_add_only_the_first(
+        self, loaded_page: CalibrationPage, many: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        asked: list[tuple[int, int]] = []
+
+        def decline(self, count: int, room: int) -> bool:
+            asked.append((count, room))
+            return False
+
+        monkeypatch.setattr(CalibrationPage, "_confirm_large_sample", decline)
+        added = loaded_page.add_scan_paths([many])
+        assert asked == [(page_module.LARGE_SAMPLE_WARNING + 20, page_module.LARGE_SAMPLE_WARNING)]
+        assert added == page_module.LARGE_SAMPLE_WARNING
+
+    def test_the_operator_can_still_add_them_all(
+        self, loaded_page: CalibrationPage, many: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.setattr(CalibrationPage, "_confirm_large_sample", lambda *_: True)
+        assert loaded_page.add_scan_paths([many]) == page_module.LARGE_SAMPLE_WARNING + 20
+
+    def test_a_small_sample_is_not_questioned(
+        self, loaded_page: CalibrationPage, write_sheet, monkeypatch: pytest.MonkeyPatch
+    ):
+        def fail(*_args: object) -> bool:
+            raise AssertionError("should not ask")
+
+        monkeypatch.setattr(CalibrationPage, "_confirm_large_sample", fail)
+        assert loaded_page.add_scan_paths([write_sheet(), write_sheet()]) == 2

@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -115,6 +115,11 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 _LOGGER = logging.getLogger(__name__)
 
 CONTROL_PANEL_WIDTH = 300
+LARGE_SAMPLE_WARNING = 100
+"""A calibration sample larger than this is confirmed before it is added: each
+tested scan is kept in memory, and a sample is normally 10-50 sheets."""
+SUMMARY_REFRESH_MS = 300
+"""How often, at most, a running test refreshes the sample summary."""
 DIAGNOSTIC_PANEL_WIDTH = 300
 PREVIEW_MINIMUM_HEIGHT = 260
 """Floor for the preview, not its size. The splitter's stretch factors decide
@@ -229,6 +234,16 @@ class CalibrationPage(WorkflowPage):
 
         self.state = CalibrationPageState()
         self._worker: CalibrationWorker | None = None
+        self._run_total = 0
+        self._run_done = 0
+        # A run reports one scan at a time; rebuilding the sample summary for
+        # each of them is quadratic in the sample size and froze the window
+        # on a large one. Rows update as they arrive; the summary at most a
+        # few times a second.
+        self._summary_timer = QTimer(self)
+        self._summary_timer.setSingleShot(True)
+        self._summary_timer.setInterval(SUMMARY_REFRESH_MS)
+        self._summary_timer.timeout.connect(self._refresh_sample_summary)
         self._suppress_selection = False
         self._current_row = -1
 
@@ -360,6 +375,13 @@ class CalibrationPage(WorkflowPage):
         self.run_all_button.setObjectName("runAllCalibrationButton")
         self.run_all_button.clicked.connect(self.run_all)
         run_layout.addWidget(self.run_all_button)
+        self.stop_button = QPushButton("Stop")
+        self.stop_button.setObjectName("stopCalibrationButton")
+        self.stop_button.setToolTip(
+            "Stop the run after the scan in progress. Results so far are kept."
+        )
+        self.stop_button.clicked.connect(self.stop_run)
+        run_layout.addWidget(self.stop_button)
         box_layout.addWidget(run_row)
         return box
 
@@ -1038,7 +1060,15 @@ class CalibrationPage(WorkflowPage):
         """
         known = {entry.path.resolve() for entry in self.state.entries}
         added = 0
-        for path in collect_scan_files(selection):
+        candidates = [
+            path for path in collect_scan_files(selection) if path.resolve() not in known
+        ]
+        room = max(LARGE_SAMPLE_WARNING - len(self.state.entries), 0)
+        if len(candidates) > room and not self._confirm_large_sample(len(candidates), room):
+            if room == 0:
+                return 0
+            candidates = candidates[:room]
+        for path in candidates:
             resolved = path.resolve()
             if resolved in known:
                 continue
@@ -1050,6 +1080,40 @@ class CalibrationPage(WorkflowPage):
             self.test_scan_list.setCurrentRow(0)
         self._refresh_controls()
         return added
+
+    def _confirm_large_sample(self, count: int, room: int) -> bool:
+        """Ask before a calibration sample grows past :data:`LARGE_SAMPLE_WARNING`.
+
+        Returns:
+            ``True`` to add every scan, ``False`` to add only up to the limit
+            (nothing when the sample is already at it).
+        """
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Large calibration sample")
+        box.setText(
+            f"You are adding {count} scans. A calibration sample is normally "
+            f"10-50 representative sheets, and each test keeps the whole scan in "
+            f"memory, so a run over thousands of scans can exhaust it."
+        )
+        add_all = box.addButton(f"Add all {count}", QMessageBox.ButtonRole.AcceptRole)
+        limited = box.addButton(
+            f"Add the first {room}" if room else "Add none",
+            QMessageBox.ButtonRole.RejectRole,
+        )
+        box.setDefaultButton(limited)
+        box.exec()
+        return box.clickedButton() is add_all
+
+    def stop_run(self) -> None:
+        """Stop Run All Tests after the scan in progress; results so far stay."""
+        if self._worker is None or not self._worker.isRunning():
+            return
+        self._worker.cancel()
+        self.stop_button.setEnabled(False)
+        self.calibration_status_label.setText(
+            f"Stopping after the current scan ({self._run_done} / {self._run_total} done)..."
+        )
 
     def remove_selected_scan(self) -> None:
         """Remove the currently selected scan from the sample."""
@@ -1107,7 +1171,9 @@ class CalibrationPage(WorkflowPage):
         worker.finished_all.connect(self._on_worker_finished)
         worker.failed.connect(self._on_worker_failed)
         self._worker = worker
-        self.calibration_status_label.setText("Running calibration...")
+        self._run_total = len(entries)
+        self._run_done = 0
+        self.calibration_status_label.setText(f"Running calibration... 0 / {len(entries)}")
         worker.start()
         self._refresh_controls()
         return True
@@ -1126,16 +1192,30 @@ class CalibrationPage(WorkflowPage):
         template = self._working_template()
         entry.result = item.session.recompute(template)
         entry.report = evaluate_calibration(entry.result, template)
-        self._refresh_sample_summary()
+        self._run_done += 1
+        if self._worker is not None and not self._worker.cancelled:
+            self.calibration_status_label.setText(
+                f"Running calibration... {self._run_done} / {self._run_total}"
+            )
+        self._set_sample_row(self.state.entries.index(entry), entry)
+        if not self._summary_timer.isActive():
+            self._summary_timer.start()
         if self._current_selected_entry() is entry:
             self._show_entry(entry)
 
     def _on_worker_finished(self) -> None:
+        stopped = self._worker is not None and self._worker.cancelled
         self._worker = None
+        self._summary_timer.stop()
+        self._refresh_sample_summary()
         self._refresh_controls()
         current = self._current_selected_entry()
         if current is not None:
             self._show_entry(current)
+        if stopped:
+            self.calibration_status_label.setText(
+                f"Stopped: {self._run_done} of {self._run_total} scan(s) tested."
+            )
         self.run_finished.emit()
 
     def _on_worker_failed(self, message: str) -> None:
@@ -1145,6 +1225,9 @@ class CalibrationPage(WorkflowPage):
         _LOGGER.error("Calibration worker failed: %s", message)
         QMessageBox.warning(self, "Calibration", message)
         self.run_finished.emit()
+
+    def _worker_cancelled(self) -> bool:
+        return self._worker is not None and self._worker.cancelled
 
     def _working_template(self) -> OmrTemplate:
         """Return the loaded template with the working settings substituted.
@@ -1485,18 +1568,7 @@ class CalibrationPage(WorkflowPage):
 
         self.sample_table.setRowCount(len(self.state.entries))
         for row, entry in enumerate(self.state.entries):
-            result = entry.result
-            report = entry.report
-            values = (
-                entry.path.name,
-                _registration_label(result),
-                report.identifier_value if report else "",
-                report.set_code_value if report else "",
-                str(report.ambiguous_count) if report else "",
-                report.status.label if report else "Not run",
-            )
-            for column, text in enumerate(values):
-                self.sample_table.setItem(row, column, QTableWidgetItem(text))
+            self._set_sample_row(row, entry)
 
         if sample is None:
             self.sample_summary_label.setText(
@@ -1519,6 +1591,23 @@ class CalibrationPage(WorkflowPage):
             f"Bubble-score separation: {separation_label(all_bubbles)}<br>"
             f"<b>Sample status: {sample.status.label}</b>"
         )
+
+    def _set_sample_row(self, row: int, entry: TestScanEntry) -> None:
+        """Write one scan's line of the sample table."""
+        if row >= self.sample_table.rowCount():
+            self.sample_table.setRowCount(len(self.state.entries))
+        result = entry.result
+        report = entry.report
+        values = (
+            entry.path.name,
+            _registration_label(result),
+            report.identifier_value if report else "",
+            report.set_code_value if report else "",
+            str(report.ambiguous_count) if report else "",
+            report.status.label if report else "Not run",
+        )
+        for column, text in enumerate(values):
+            self.sample_table.setItem(row, column, QTableWidgetItem(text))
 
     # ------------------------------------------------------------------
     # Enablement
@@ -1558,6 +1647,7 @@ class CalibrationPage(WorkflowPage):
         self.clear_scans_button.setEnabled(has_scans and not running)
         self.run_button.setEnabled(has_template and has_selection and not running)
         self.run_all_button.setEnabled(has_template and has_scans and not running)
+        self.stop_button.setEnabled(running and not self._worker_cancelled())
         self.previous_action.setEnabled(has_scans)
         self.next_action.setEnabled(has_scans)
         any_report = any(entry.report is not None for entry in self.state.entries)

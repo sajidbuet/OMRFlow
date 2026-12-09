@@ -91,6 +91,11 @@ class CalibrationWorker(QThread):
         """Stop opening further scans after the one currently in progress."""
         self._cancelled = True
 
+    @property
+    def cancelled(self) -> bool:
+        """Whether :meth:`cancel` was called."""
+        return self._cancelled
+
     def run(self) -> None:
         """Open each scan. Runs on the worker thread; touches no widget."""
         try:

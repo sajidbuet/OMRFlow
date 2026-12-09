@@ -22,8 +22,18 @@ produced them, because that is how the work was sequenced and how
   records the name; email and phone go into the operator report and the
   evidence package manifest. The Settings dialog shows the reviewer with a
   *Change...* button.
+- **Stop** for *Run All Tests* in Calibrate: the run stops after the scan in
+  progress and keeps the results so far. The run shows its progress
+  (*k / n*).
 
 ### Changed
+
+- Calibrate no longer freezes on a large sample. Rows of the sample table are
+  written as each scan finishes and the summary is refreshed at most every
+  0.3 s, instead of rebuilding everything after every scan. Adding more than
+  100 scans to a sample asks first (*Add all* or *Add the first 100*),
+  because each tested scan is kept in memory - a run over thousands could
+  exhaust it.
 
 - **Sheets whose form was printed off its corner markers are now read from
   the printing itself** (recognition engine `1.1`). On some sheets the
