@@ -108,7 +108,15 @@ def answer_dialog(monkeypatch: pytest.MonkeyPatch, details: tuple[str, str, str]
         self.phone_edit.setText(details[2])
         return QDialog.DialogCode.Accepted
 
+    def fake_show(self: ReviewerDialog) -> None:
+        # The start-up prompt is shown non-modally; answer it the same way.
+        if fake_exec(self) == QDialog.DialogCode.Accepted:
+            self.accept()
+        else:
+            self.reject()
+
     monkeypatch.setattr(ReviewerDialog, "exec", fake_exec)
+    monkeypatch.setattr(ReviewerDialog, "show", fake_show)
     return seen
 
 
@@ -162,3 +170,14 @@ class TestTheMainWindow:
         window.confirm_reviewer_at_startup()
         assert not window._config.reviewer_complete
         assert "Set Reviewer" in window.statusBar().currentMessage()
+
+
+class TestTheStartupPromptDoesNotBlockClosing:
+    def test_it_is_not_modal_and_closes_with_the_window(self, qtbot, window: MainWindow) -> None:
+        window.show()
+        window.confirm_reviewer_at_startup()
+        dialog = window.findChild(ReviewerDialog, "startupReviewerDialog")
+        assert dialog is not None and dialog.isVisible()
+        assert not dialog.isModal()
+        assert window.close()
+        assert not dialog.isVisible()

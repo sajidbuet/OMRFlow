@@ -1367,13 +1367,42 @@ class MainWindow(QMainWindow):
         computer is shared, and yesterday's reviewer may not be today's. Cancel
         leaves the application usable for looking, but corrections stay refused
         until a name is set, as they always were.
+
+        **Not modal.** It opens above the window but does not block it: a
+        window blocked by a modal dialog ignores a request to close (from the
+        taskbar, Windows shutdown, or the release smoke test), and this one
+        opens on every start. Closing the window closes the prompt with it.
         """
-        if not self.set_reviewer(confirm=self._config.reviewer_complete):
+        dialog = ReviewerDialog(
+            self._config.reviewer_name,
+            self._config.reviewer_email,
+            self._config.reviewer_phone,
+            confirm=self._config.reviewer_complete,
+            parent=self,
+        )
+        dialog.setObjectName("startupReviewerDialog")
+        dialog.setWindowModality(Qt.WindowModality.NonModal)
+        dialog.finished.connect(lambda result: self._on_startup_reviewer(dialog, result))
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _on_startup_reviewer(self, dialog: ReviewerDialog, result: int) -> None:
+        """Adopt (or note the absence of) the start-up reviewer answer."""
+        if result != ReviewerDialog.DialogCode.Accepted:
             self.statusBar().showMessage(
                 "No reviewer confirmed - set one under File > Set Reviewer... "
                 "before making corrections",
                 STATUS_MESSAGE_MS,
             )
+            return
+        details = dialog.details()
+        if details != (
+            self._config.reviewer_name,
+            self._config.reviewer_email,
+            self._config.reviewer_phone,
+        ):
+            self.apply_config(self._config.with_reviewer(*details))
 
     def apply_processing_settings(self, processing: ProcessingSettings) -> None:
         """Adopt an edited Processing section, leaving every other setting alone."""
@@ -2648,6 +2677,10 @@ class MainWindow(QMainWindow):
             # stays open.
             page.shutdown_background_work()
         self.evidence.shutdown()
+        # The non-modal start-up reviewer prompt goes with the window.
+        prompt = self.findChild(ReviewerDialog, "startupReviewerDialog")
+        if prompt is not None and prompt.isVisible():
+            prompt.reject()
 
         # The review page may be part-way through decoding a sheet. Same rule,
         # same reason: no thread may outlive the window, and none may still be
