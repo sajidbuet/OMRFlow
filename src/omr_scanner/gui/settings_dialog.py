@@ -27,6 +27,7 @@ Vocabulary:
 
 from __future__ import annotations
 
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -40,8 +41,8 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QGroupBox,
+    QHBoxLayout,
     QLabel,
-    QLineEdit,
     QPushButton,
     QScrollArea,
     QSpinBox,
@@ -258,24 +259,56 @@ class SettingsDialog(QDialog):
         box.setObjectName("reviewerSettingsGroup")
         layout = QVBoxLayout(box)
 
-        self.reviewer_edit = QLineEdit(self._config.reviewer_name)
-        self.reviewer_edit.setObjectName("reviewerNameEdit")
-        self.reviewer_edit.setPlaceholderText("Your name, e.g. Dr. A. Rahman")
-        layout.addWidget(self.reviewer_edit)
+        self._reviewer = (
+            self._config.reviewer_name,
+            self._config.reviewer_email,
+            self._config.reviewer_phone,
+        )
+        row = QHBoxLayout()
+        self.reviewer_summary = QLabel()
+        self.reviewer_summary.setObjectName("reviewerSummaryLabel")
+        self.reviewer_summary.setWordWrap(True)
+        row.addWidget(self.reviewer_summary, 1)
+        self.reviewer_change_button = QPushButton("Change...")
+        self.reviewer_change_button.setObjectName("reviewerChangeButton")
+        self.reviewer_change_button.clicked.connect(self._change_reviewer)
+        row.addWidget(self.reviewer_change_button)
+        layout.addLayout(row)
+        self._show_reviewer()
 
         note = QLabel(
             "Recorded against every conflict you resolve, so a corrected value "
-            "can always be traced back to the person who decided it. Corrections "
-            "cannot be saved until this is set."
+            "can always be traced back to the person who decided it. Name, email "
+            "and phone are required; also under File > Set Reviewer..."
         )
         note.setObjectName("reviewerNameNote")
         note.setWordWrap(True)
         layout.addWidget(note)
         return box
 
+    def _show_reviewer(self) -> None:
+        name, email, phone = self._reviewer
+        self.reviewer_summary.setText(
+            f"<b>{escape(name)}</b><br>{escape(email)} &middot; {escape(phone)}"
+            if name
+            else "<i>Not set</i>"
+        )
+
+    def _change_reviewer(self) -> None:
+        from omr_scanner.gui.reviewer_dialog import ReviewerDialog
+
+        dialog = ReviewerDialog(*self._reviewer, parent=self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._reviewer = dialog.details()
+            self._show_reviewer()
+
+    def reviewer_details(self) -> tuple[str, str, str]:
+        """The reviewer ``(name, email, phone)`` the dialog currently holds."""
+        return self._reviewer
+
     def reviewer_name(self) -> str:
-        """The reviewer name the dialog currently shows, trimmed."""
-        return self.reviewer_edit.text().strip()
+        """The reviewer name the dialog currently holds."""
+        return self._reviewer[0]
 
     def _build_diagnostics_group(self) -> QGroupBox:
         """Build the Diagnostics section.

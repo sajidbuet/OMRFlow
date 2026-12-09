@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Literal
 
@@ -85,6 +86,33 @@ reset every *other* preference with it."""
 LogLevelName = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 
+_EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_PHONE_ALLOWED = re.compile(r"^\+?[0-9 ()\-]+$")
+MIN_PHONE_DIGITS = 6
+
+
+def reviewer_problems(name: str, email: str, phone: str) -> list[str]:
+    """What is missing or malformed in a reviewer's details, in field order.
+
+    Empty when all three are acceptable. The checks are deliberately loose -
+    an email needs one ``@`` and a dot after it, a phone number at least six
+    digits with only ``+``, spaces, brackets and dashes beside them - because
+    the point is to be able to reach the person, not to validate a format.
+    """
+    problems: list[str] = []
+    if not name.strip():
+        problems.append("Enter your name.")
+    if not _EMAIL_PATTERN.match(email.strip()):
+        problems.append("Enter a valid email address, e.g. name@example.com.")
+    cleaned = phone.strip()
+    digits = sum(char.isdigit() for char in cleaned)
+    if not cleaned or not _PHONE_ALLOWED.match(cleaned) or digits < MIN_PHONE_DIGITS:
+        problems.append(
+            f"Enter a phone number with at least {MIN_PHONE_DIGITS} digits, e.g. +880 1712 345678."
+        )
+    return problems
+
+
 class AppConfig(BaseModel):
     """User-level application preferences.
 
@@ -109,6 +137,13 @@ class AppConfig(BaseModel):
             nobody has said who they are yet, and
             :func:`~omr_scanner.services.review_store.validate_reviewer`
             refuses corrections until somebody does.
+        reviewer_email: The reviewer's email address, so the development team
+            can reach whoever made a decision. Asked for with the name at
+            start-up (*File > Set Reviewer...*), never written into the audit
+            ledger - which records the name - but carried in the operator
+            report and the evidence package. Empty in a file written before
+            this field existed.
+        reviewer_phone: The reviewer's phone number; as :attr:`reviewer_email`.
         resolve_auto_advance: Whether the Resolve stage moves to the next
             unresolved conflict as soon as the current one is decided. A
             working habit rather than an examination rule - some reviewers want
@@ -148,6 +183,8 @@ class AppConfig(BaseModel):
     max_recent_projects: int = Field(default=DEFAULT_MAX_RECENT_PROJECTS, ge=1, le=50)
     processing: ProcessingSettings = ProcessingSettings()
     reviewer_name: str = ""
+    reviewer_email: str = ""
+    reviewer_phone: str = ""
     resolve_auto_advance: bool = True
     ribbon_density: int = Field(
         default=DEFAULT_RIBBON_DENSITY, ge=MIN_RIBBON_DENSITY, le=MAX_RIBBON_DENSITY
@@ -246,6 +283,23 @@ class AppConfig(BaseModel):
         non-empty check while naming nobody.
         """
         return self.model_copy(update={"reviewer_name": name.strip()})
+
+    def with_reviewer(self, name: str, email: str, phone: str) -> AppConfig:
+        """Return a copy remembering the reviewer's name and contact details."""
+        return self.model_copy(
+            update={
+                "reviewer_name": name.strip(),
+                "reviewer_email": email.strip(),
+                "reviewer_phone": phone.strip(),
+            }
+        )
+
+    @property
+    def reviewer_complete(self) -> bool:
+        """Whether name, email and phone are all present and well formed."""
+        return not reviewer_problems(
+            self.reviewer_name, self.reviewer_email, self.reviewer_phone
+        )
 
     def with_resolve_auto_advance(self, enabled: bool) -> AppConfig:
         """Return a copy remembering the Resolve stage's auto-advance setting."""

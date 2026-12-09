@@ -435,8 +435,12 @@ def build_summary(snapshot: Path, project_root: Path) -> str:
         return "not stated" if value is None else str(value)
 
     for report in reports:
+        contact = ", ".join(
+            value for value in (report.operator_email, report.operator_phone) if value
+        )
         lines += [
-            f"- {report.created_at} by {report.operator}: scanner "
+            f"- {report.created_at} by {report.operator}"
+            f"{f' ({contact})' if contact else ''}: scanner "
             f"{report.scanner_model or 'not stated'}, confidence: {report.confidence}; "
             f"hand-checked {stated(report.sheets_hand_checked)}, "
             f"mismatches {stated(report.hand_check_mismatches)}",
@@ -501,6 +505,8 @@ def export_evidence_package(
     include_scans: bool = True,
     app_log_dir: Path | None = None,
     operator: str = "",
+    operator_email: str = "",
+    operator_phone: str = "",
     settings: Mapping[str, Any] | None = None,
     extra_environment: Mapping[str, str] | None = None,
     progress: ProgressCallback | None = None,
@@ -517,6 +523,8 @@ def export_evidence_package(
             and any files batches only reference).
         app_log_dir: The application log folder (rotated logs, freeze reports).
         operator: Who made the export, recorded in the manifest.
+        operator_email: Their email, recorded in the manifest.
+        operator_phone: Their phone number, recorded in the manifest.
         settings: The evidence settings in force, recorded in the manifest.
         extra_environment: Facts this layer cannot know (Qt's version).
         progress: Called after each file.
@@ -606,6 +614,8 @@ def export_evidence_package(
                 "created_at": datetime.now(UTC).isoformat(),
                 "export_started_at": started.isoformat(),
                 "operator": operator,
+                "operator_email": operator_email,
+                "operator_phone": operator_phone,
                 "project_name": project_root.name,
                 "includes_scans": include_scans,
                 "evidence_settings": dict(settings or {}),

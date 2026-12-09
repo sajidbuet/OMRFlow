@@ -85,6 +85,8 @@ class OperatorReportDialog(QDialog):
         project_root: Path,
         *,
         operator: str = "",
+        operator_email: str = "",
+        operator_phone: str = "",
         exam: str = "",
         parent: QWidget | None = None,
     ) -> None:
@@ -99,6 +101,12 @@ class OperatorReportDialog(QDialog):
         self.operator_edit = QLineEdit(operator)
         self.operator_edit.setObjectName("reportOperatorEdit")
         form.addRow("Operator:", self.operator_edit)
+        self.operator_email_edit = QLineEdit(operator_email)
+        self.operator_email_edit.setObjectName("reportOperatorEmailEdit")
+        form.addRow("Email:", self.operator_email_edit)
+        self.operator_phone_edit = QLineEdit(operator_phone)
+        self.operator_phone_edit.setObjectName("reportOperatorPhoneEdit")
+        form.addRow("Phone:", self.operator_phone_edit)
         self.helpers_edit = QLineEdit()
         self.helpers_edit.setPlaceholderText("Others who helped (optional)")
         form.addRow("Helpers:", self.helpers_edit)
@@ -201,6 +209,8 @@ class OperatorReportDialog(QDialog):
         colour = self.colour_combo.currentText()
         return OperatorReport(
             operator=self.operator_edit.text().strip(),
+            operator_email=self.operator_email_edit.text().strip(),
+            operator_phone=self.operator_phone_edit.text().strip(),
             helpers=self.helpers_edit.text().strip(),
             exam=self.exam_edit.text().strip(),
             scanner_model=self.scanner_edit.text().strip(),
@@ -354,6 +364,8 @@ class EvidenceExportDialog(QDialog):
         *,
         project_name: str,
         operator: str,
+        operator_email: str = "",
+        operator_phone: str = "",
         settings: dict[str, Any],
         app_log_dir: Path | None,
         start_dir: Path,
@@ -365,6 +377,8 @@ class EvidenceExportDialog(QDialog):
         self.setWindowTitle("Export Evidence Package")
         self._project_root = project_root
         self._operator = operator
+        self._operator_email = operator_email
+        self._operator_phone = operator_phone
         self._settings = settings
         self._app_log_dir = app_log_dir
         self._thread: _ExportThread | None = None
@@ -456,6 +470,8 @@ class EvidenceExportDialog(QDialog):
             "include_scans": self.scans_checkbox.isChecked(),
             "app_log_dir": self._app_log_dir,
             "operator": self._operator,
+            "operator_email": self._operator_email,
+            "operator_phone": self._operator_phone,
             "settings": self._settings,
             "extra_environment": {"qt_version": _qt_version()},
         }

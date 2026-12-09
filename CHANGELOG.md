@@ -12,6 +12,17 @@ produced them, because that is how the work was sequenced and how
 
 ## [Unreleased]
 
+### Added
+
+- **File > Set Reviewer...** (Ctrl+Shift+R) and a reviewer indicator in the
+  status bar (click it to change). The reviewer's **name, email and phone are
+  all required**. The application asks for them at start-up when any is
+  missing, and otherwise asks the person at the machine to confirm the saved
+  details at every start-up. Kept per Windows user. The audit log still
+  records the name; email and phone go into the operator report and the
+  evidence package manifest. The Settings dialog shows the reviewer with a
+  *Change...* button.
+
 ### Changed
 
 - **Sheets whose form was printed off its corner markers are now read from

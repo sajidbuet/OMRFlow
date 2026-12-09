@@ -29,6 +29,7 @@ from omr_scanner.config.app_config import (
     UI_ZOOM_STEP_PERCENT,
     AppConfig,
     load_app_config,
+    reviewer_problems,
     save_app_config,
 )
 from omr_scanner.config.evidence import DiagnosticImages, EvidenceSettings
@@ -65,6 +66,7 @@ __all__ = [
     "app_log_file",
     "detected_cpu_count",
     "load_app_config",
+    "reviewer_problems",
     "save_app_config",
     "user_config_dir",
     "user_log_dir",

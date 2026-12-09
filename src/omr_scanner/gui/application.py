@@ -101,6 +101,7 @@ def run_gui(config: AppConfig, *, initial_project: Path | None = None) -> int:
     watchdog.start()
     app.aboutToQuit.connect(watchdog.stop)
     window.show()
+    window.confirm_reviewer_at_startup()
 
     if initial_project is not None:
         window.open_project_at(initial_project)

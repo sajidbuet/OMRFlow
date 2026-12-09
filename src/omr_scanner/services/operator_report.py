@@ -70,6 +70,8 @@ class OperatorReport:
 
     operator: str
     helpers: str = ""
+    operator_email: str = ""
+    operator_phone: str = ""
     exam: str = ""
     scanner_model: str = ""
     scan_dpi: int | None = None

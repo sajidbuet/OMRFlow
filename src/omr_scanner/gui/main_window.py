@@ -104,6 +104,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -139,6 +140,7 @@ from omr_scanner.gui.reports.page import ReportsPage
 from omr_scanner.gui.results.page import ResultsPage
 from omr_scanner.gui.review.page import ResolvePage
 from omr_scanner.gui.review.rescan import PurgeRejectsDialog
+from omr_scanner.gui.reviewer_dialog import ReviewerDialog
 from omr_scanner.gui.scan.page import ScanPage
 from omr_scanner.gui.settings_dialog import SettingsDialog
 from omr_scanner.gui.template_designer.page import TemplateDesignerPage
@@ -622,6 +624,15 @@ class MainWindow(QMainWindow):
 
         file_menu.addSeparator()
 
+        self.set_reviewer_action = QAction("Set &Reviewer...", self)
+        self.set_reviewer_action.setObjectName("setReviewerAction")
+        self.set_reviewer_action.setShortcut(QKeySequence("Ctrl+Shift+R"))
+        self.set_reviewer_action.setStatusTip(
+            "Who is reviewing on this computer: name, email and phone"
+        )
+        self.set_reviewer_action.triggered.connect(self.set_reviewer)
+        file_menu.addAction(self.set_reviewer_action)
+
         self.settings_action = QAction("&Settings...", self)
         self.settings_action.setObjectName("settingsAction")
         self.settings_action.setShortcut(QKeySequence.StandardKey.Preferences)
@@ -969,6 +980,21 @@ class MainWindow(QMainWindow):
         nowhere else to appear.
         """
         self.statusBar().showMessage(f"{APPLICATION_NAME} {__version__} ready")
+        # The one permanent item: who decisions are being recorded against,
+        # always visible and one click from changing.
+        self.reviewer_status_button = QToolButton(self)
+        self.reviewer_status_button.setObjectName("reviewerStatusButton")
+        self.reviewer_status_button.setAutoRaise(True)
+        self.reviewer_status_button.setToolTip("Change the reviewer (File > Set Reviewer...)")
+        self.reviewer_status_button.clicked.connect(self.set_reviewer)
+        self.statusBar().addPermanentWidget(self.reviewer_status_button)
+        self._show_reviewer_status()
+
+    def _show_reviewer_status(self) -> None:
+        name = self._config.reviewer_name
+        self.reviewer_status_button.setText(
+            f"Reviewer: {name}" if name else "Reviewer: not set - click to set"
+        )
 
     # ------------------------------------------------------------------
     # Project lifecycle (no dialogs - driven by tests and by the prompts below)
@@ -1252,6 +1278,8 @@ class MainWindow(QMainWindow):
         dialog = OperatorReportDialog(
             self._session.root,
             operator=self._config.reviewer_name,
+            operator_email=self._config.reviewer_email,
+            operator_phone=self._config.reviewer_phone,
             exam=self._session.exam_name,
             parent=self,
         )
@@ -1275,6 +1303,8 @@ class MainWindow(QMainWindow):
             self._session.root,
             project_name=self._session.name,
             operator=self._config.reviewer_name,
+            operator_email=self._config.reviewer_email,
+            operator_phone=self._config.reviewer_phone,
             settings=self._config.evidence.model_dump(mode="json"),
             app_log_dir=user_log_dir(),
             start_dir=self._config.default_projects_root or Path.home(),
@@ -1300,8 +1330,49 @@ class MainWindow(QMainWindow):
         if dialog.exec() == SettingsDialog.DialogCode.Accepted:
             self.apply_config(
                 self._config.with_processing(dialog.processing_settings())
-                .with_reviewer_name(dialog.reviewer_name())
+                .with_reviewer(*dialog.reviewer_details())
                 .with_evidence(dialog.evidence_settings())
+            )
+
+    def set_reviewer(self, *, confirm: bool = False) -> bool:
+        """Ask who is reviewing (File > Set Reviewer...); return whether they said.
+
+        Args:
+            confirm: Start-up confirmation of details already saved, rather
+                than a change asked for from the menu.
+        """
+        dialog = ReviewerDialog(
+            self._config.reviewer_name,
+            self._config.reviewer_email,
+            self._config.reviewer_phone,
+            confirm=confirm,
+            parent=self,
+        )
+        if dialog.exec() != ReviewerDialog.DialogCode.Accepted:
+            return False
+        details = dialog.details()
+        if details != (
+            self._config.reviewer_name,
+            self._config.reviewer_email,
+            self._config.reviewer_phone,
+        ):
+            self.apply_config(self._config.with_reviewer(*details))
+        return True
+
+    def confirm_reviewer_at_startup(self) -> None:
+        """Make sure the person at the machine has said who they are.
+
+        Called once, after the window is shown. Asks for the details when any is
+        missing, and otherwise asks the reviewer to confirm the saved ones - the
+        computer is shared, and yesterday's reviewer may not be today's. Cancel
+        leaves the application usable for looking, but corrections stay refused
+        until a name is set, as they always were.
+        """
+        if not self.set_reviewer(confirm=self._config.reviewer_complete):
+            self.statusBar().showMessage(
+                "No reviewer confirmed - set one under File > Set Reviewer... "
+                "before making corrections",
+                STATUS_MESSAGE_MS,
             )
 
     def apply_processing_settings(self, processing: ProcessingSettings) -> None:
@@ -1311,6 +1382,10 @@ class MainWindow(QMainWindow):
     def apply_reviewer_name(self, name: str) -> None:
         """Adopt the reviewer identity conflict decisions are recorded against."""
         self.apply_config(self._config.with_reviewer_name(name))
+
+    def apply_reviewer(self, name: str, email: str, phone: str) -> None:
+        """Adopt the reviewer's name and contact details."""
+        self.apply_config(self._config.with_reviewer(name, email, phone))
 
     def _on_auto_advance_changed(self, enabled: bool) -> None:
         """Remember the Resolve stage's auto-advance toggle for next time.
@@ -2008,6 +2083,7 @@ class MainWindow(QMainWindow):
         """Push settings that pages act on down to the pages that act on them."""
         self._apply_interface_zoom()
         self._apply_evidence()
+        self._show_reviewer_status()
         scan_page = self._scan_page()
         if scan_page is not None:
             scan_page.set_reviewer(self._config.reviewer_name)
