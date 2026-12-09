@@ -31,6 +31,8 @@ Shortcut note:
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -89,6 +91,7 @@ from omr_scanner.gui.template_designer.dialogs import (
     QuestionBlockDialog,
     QuestionSetDialog,
     RegionDialogBase,
+    StraightenImageDialog,
     StudentIdDialog,
     ValidationReportDialog,
     _existing_ids,
@@ -115,6 +118,13 @@ from omr_scanner.services import (
     load_template,
     resolve_active_template,
     save_template,
+)
+from omr_scanner.services.reference_image import (
+    CORNER_ORDER,
+    PreparedImage,
+    measure_tilt,
+    prepare_replacement,
+    rotate_reference,
 )
 
 MARKER_ITEM_PREFIX = "marker:"
@@ -193,6 +203,9 @@ class TemplateDesignerPage(WorkflowPage):
         self._session: ProjectSession | None = None
         self._designer_state: DesignerState | None = None
         self._decoded_image: DecodedImage | None = None
+        self._unnamed_reference: tuple[int, Path | None] = (0, None)
+        """The reference image of a document whose template never named one, by
+        ``id`` of its designer state - what undo restores after a replacement."""
         self._fine_tune_zone_id: str | None = None
         self._pending_dialog_kind: str | None = None
 
@@ -354,6 +367,22 @@ class TemplateDesignerPage(WorkflowPage):
         )
         self.toolbar.addSeparator()
 
+        # -- Reference image ----------------------------------------------------
+        self.change_background_action = self._add_toolbar_action(
+            icon_name="copy", text="Background",
+            tooltip=(
+                "Replace the reference image with another scan of the same sheet; "
+                "zones are kept, and the scan is aligned to the template's markers"
+            ),
+            callback=self.change_background_image,
+        )
+        self.straighten_action = self._add_toolbar_action(
+            icon_name="rotate-ccw", text="Straighten",
+            tooltip="Rotate the reference image so the sheet is level (auto or by hand)",
+            callback=self.straighten_background,
+        )
+        self.toolbar.addSeparator()
+
         # -- Validation -------------------------------------------------------
         self.validate_action = self._add_toolbar_action(
             icon_name="circle-check", text="Validate",
@@ -466,6 +495,7 @@ class TemplateDesignerPage(WorkflowPage):
             self.add_question_set_action, self.add_question_block_action,
             self.add_custom_action, self.add_ignored_action, self.fine_tune_action,
             self.clear_overrides_action, self.validate_action,
+            self.change_background_action, self.straighten_action,
         ]
 
     def _make_toolbar_row(self, title: str, object_name: str) -> QToolBar:
@@ -771,6 +801,15 @@ class TemplateDesignerPage(WorkflowPage):
         to_save = self._designer_state.template.model_copy(
             update={"modified_at": datetime.now(UTC)}
         )
+        reference = self._designer_state.reference_image_path
+        if reference is not None and reference.parent == _temporary_reference_dir():
+            beside = path.parent / reference.name
+            try:
+                shutil.copy2(reference, beside)
+            except OSError as exc:
+                report_error(self, exc, context="Save template")
+                return False
+            self._designer_state.reference_image_path = beside
         if self._designer_state.reference_image_path is not None:
             to_save = to_save.model_copy(
                 update={
@@ -844,6 +883,174 @@ class TemplateDesignerPage(WorkflowPage):
             return self._session.project.layout.templates_dir
         return Path.home()
 
+    # ------------------------------------------------------------------
+    # Reference image: replace or straighten (lab request, 0.1.1-alpha.3)
+    # ------------------------------------------------------------------
+    def change_background_image(self) -> None:
+        """Toolbar > Background: replace the reference image, keeping every zone."""
+        if self._designer_state is None:
+            return
+        path_str, _selected = QFileDialog.getOpenFileName(
+            self,
+            "Change background image",
+            str(self._default_browse_dir()),
+            "Scanned sheets (*.png *.jpg *.jpeg *.tif *.tiff *.bmp)",
+        )
+        if path_str:
+            self.replace_background_from(Path(path_str))
+
+    def replace_background_from(self, source: Path) -> PreparedImage | None:
+        """Fit ``source`` to this template's page and make it the reference image.
+
+        Aligned to the template's four registration markers when they are all
+        placed and the new scan's markers are found - the zones then sit over
+        the same printing as before - and otherwise resized to the page size.
+        The result is a new file; ``source`` is never modified.
+        """
+        state = self._designer_state
+        if state is None:
+            return None
+        template = state.template
+        width = template.page.canonical_width_px
+        height = template.page.canonical_height_px
+        targets: tuple[tuple[float, float], ...] | None = None
+        if all(state.marker_status[role] != MISSING for role in MarkerRole):
+            centres = {marker.role: marker.center for marker in template.registration_markers}
+            targets = tuple(
+                (centres[MarkerRole(role)].x * width, centres[MarkerRole(role)].y * height)
+                for role in CORNER_ORDER
+            )
+        try:
+            prepared = prepare_replacement(
+                source,
+                self._reference_output_path(),
+                page_size=(width, height),
+                marker_targets=targets,
+                config=MarkerSearchConfig(),
+            )
+        except (ImageValidationError, OSError) as exc:
+            report_error(self, exc, context="Change background image")
+            return None
+        if not self._adopt_reference_image(prepared.path):
+            return None
+        QMessageBox.information(self, "Background image", prepared.detail)
+        return prepared
+
+    def straighten_background(self) -> None:
+        """Toolbar > Straighten: level a reference image scanned at a slight angle."""
+        state = self._designer_state
+        if state is None or state.reference_image_path is None or self._decoded_image is None:
+            QMessageBox.information(
+                self, "Straighten image", "This template has no reference image to straighten."
+            )
+            return
+        reference = state.reference_image_path
+        dialog = StraightenImageDialog(
+            measure=lambda: measure_tilt(reference, config=MarkerSearchConfig()),
+            on_preview=self.canvas.preview_background_rotation,
+            has_zones=bool(state.template.zones),
+            parent=self,
+        )
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.straighten_background_by(dialog.angle())
+
+    def straighten_background_by(self, degrees: float) -> PreparedImage | None:
+        """Rotate the reference image by ``degrees`` (counter-clockwise) and adopt it.
+
+        The corner markers are detected again on the rotated image, because the
+        ones placed on the tilted image no longer sit on the printing.
+        """
+        state = self._designer_state
+        if state is None or state.reference_image_path is None or abs(degrees) < 1e-6:
+            return None
+        try:
+            prepared = rotate_reference(
+                state.reference_image_path, self._reference_output_path(), degrees=degrees
+            )
+        except (ImageValidationError, OSError) as exc:
+            report_error(self, exc, context="Straighten image")
+            return None
+        if not self._adopt_reference_image(prepared.path):
+            return None
+        self.detect_markers()
+        return prepared
+
+    def _adopt_reference_image(self, path: Path) -> bool:
+        """Show ``path`` as the reference image and record it in the document."""
+        state = self._designer_state
+        if state is None:
+            return False
+        try:
+            decoded = decode_image_file(path)
+        except ImageValidationError as exc:
+            report_error(self, exc, context="Load reference image")
+            return False
+        if not state.template.reference_image:
+            # A template that never named its image (a new one, until saved)
+            # cannot name it for undo either; remember it here instead.
+            self._unnamed_reference = (id(state), state.reference_image_path)
+        self._decoded_image = decoded
+        state.reference_image_path = path
+        self.canvas.set_reference_image(decoded)
+        self.properties.set_image_size(decoded.width, decoded.height)
+        # Recorded in the document, so the change marks it unsaved and undo
+        # can take it back (see :meth:`_sync_reference_image`).
+        state.apply_template(state.template.model_copy(update={"reference_image": str(path)}))
+        self._refresh_all()
+        return True
+
+    def _sync_reference_image(self) -> None:
+        """After undo/redo, show the reference image the document now names."""
+        state = self._designer_state
+        if state is None:
+            return
+        if state.template.reference_image:
+            named = Path(state.template.reference_image)
+            if not named.is_absolute() and state.template_path is not None:
+                named = state.template_path.parent / named
+        else:
+            owner, unnamed = self._unnamed_reference
+            if owner != id(state) or unnamed is None:
+                return
+            named = unnamed
+        if state.reference_image_path is not None and named == state.reference_image_path:
+            return
+        if not named.is_file():
+            return
+        try:
+            decoded = decode_image_file(named)
+        except ImageValidationError:
+            return
+        self._decoded_image = decoded
+        state.reference_image_path = named
+        self.canvas.set_reference_image(decoded)
+        self.properties.set_image_size(decoded.width, decoded.height)
+
+    def _reference_output_path(self) -> Path:
+        """A new file for a prepared reference image, beside the template.
+
+        The template's own folder once it has been saved, the project's
+        templates folder before that, and a temporary folder outside a project;
+        a reference image left in the temporary folder is copied beside the
+        template when it is saved (:meth:`_save_to`).
+        """
+        state = self._designer_state
+        if state is not None and state.template_path is not None:
+            folder = state.template_path.parent
+        elif self._session is not None:
+            folder = self._session.project.layout.templates_dir
+        else:
+            folder = _temporary_reference_dir()
+        name = _slugify(state.template.name) if state is not None else "template"
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        candidate = folder / f"{name}_reference_{stamp}.png"
+        counter = 1
+        while candidate.exists():
+            counter += 1
+            candidate = folder / f"{name}_reference_{stamp}_{counter}.png"
+        return candidate
+
     def _show_blank_canvas(self, width: int, height: int) -> None:
         self.canvas.set_blank_canvas(width, height)
 
@@ -855,6 +1062,7 @@ class TemplateDesignerPage(WorkflowPage):
         if self._designer_state is None or not self._designer_state.history.can_undo:
             return
         self._designer_state.undo()
+        self._sync_reference_image()
         self._refresh_all()
 
     def redo(self) -> None:
@@ -862,6 +1070,7 @@ class TemplateDesignerPage(WorkflowPage):
         if self._designer_state is None or not self._designer_state.history.can_redo:
             return
         self._designer_state.redo()
+        self._sync_reference_image()
         self._refresh_all()
 
     # ------------------------------------------------------------------
@@ -1931,6 +2140,11 @@ def _slugify(name: str) -> str:
     """Turn a template name into a filesystem-safe filename stem."""
     safe = "".join(char if char.isalnum() or char in "-_ " else "_" for char in name)
     return safe.strip().replace(" ", "_") or "template"
+
+
+def _temporary_reference_dir() -> Path:
+    """Where a prepared reference image waits until its template is first saved."""
+    return Path(tempfile.gettempdir()) / "OMRFlow-reference"
 
 
 def _reference_image_link(image: Path, template_dir: Path) -> str:

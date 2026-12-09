@@ -326,6 +326,24 @@ class TemplateCanvasView(QGraphicsView):
         self._image_size = (image.width, image.height)
         self.fit_to_window()
 
+    def preview_background_rotation(self, degrees: float) -> None:
+        """Show the reference image rotated by ``degrees`` (counter-clockwise).
+
+        A preview only: Qt turns the already-loaded picture, nothing is
+        resampled or written, so dragging an angle control stays instant. ``0``
+        restores the image as loaded. The straighten dialog uses it; the real
+        rotation is done once, on Apply, by
+        :func:`~omr_scanner.services.reference_image.rotate_reference`.
+        """
+        item = self._scene.background_item
+        if item is None:
+            return
+        bounds = item.boundingRect()
+        item.setTransformOriginPoint(bounds.center())
+        # Qt's y axis points down, so a positive QGraphicsItem rotation turns
+        # clockwise on screen; the service's angle is counter-clockwise.
+        item.setRotation(-degrees)
+
     def rebuild_regions(self, specs: list[RegionSpec]) -> None:
         """Replace every region overlay from a fresh list of specs."""
         self._scene.rebuild_regions(specs)

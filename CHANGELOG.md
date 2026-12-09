@@ -25,6 +25,19 @@ produced them, because that is how the work was sequenced and how
 - **Stop** for *Run All Tests* in Calibrate: the run stops after the scan in
   progress and keeps the results so far. The run shows its progress
   (*k / n*).
+- Template Designer **Background**: replace the reference image while
+  editing, keeping every zone. When the template's four corner markers are
+  placed and the new scan's markers are found, the scan is aligned to them,
+  so the zones sit over the same printing; otherwise it is resized to the
+  page size, with a note when its proportions differ.
+- Template Designer **Straighten**: level a reference scan fed at a slight
+  angle. *Auto* measures the tilt from the corner markers; the angle can be
+  fine-tuned by hand (+-10 degrees, 0.05 steps) with a live preview. The
+  corner markers are detected again on the levelled image.
+- Both write a **new** image beside the template (the original scan is never
+  modified), and undo/redo brings the previous image back. A template not
+  yet saved keeps the image in a temporary folder until it is saved, then
+  copies it beside the template.
 
 ### Changed
 

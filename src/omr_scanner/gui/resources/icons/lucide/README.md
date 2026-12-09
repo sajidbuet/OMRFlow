@@ -49,14 +49,14 @@ normal and disabled toolbar states without a second copy.
 | `square-dashed.svg` | Add Custom region |
 | `file-text.svg` | Add Reference/ignored region |
 | `pencil.svg` | Edit Individual Bubbles |
-| `rotate-ccw.svg` | Reset Bubbles in Region |
+| `rotate-ccw.svg` | Reset Bubbles in Region; Straighten (reference image) |
 | `circle-check.svg` | Validate |
 | `zoom-in.svg` | Zoom In |
 | `zoom-out.svg` | Zoom Out |
 | `maximize.svg` | Fit to Window |
 | `scan.svg` | Actual Size (100%) |
 | `grid-3x3.svg` | Grid toggle |
-| `copy.svg` | Duplicate region (region list) |
+| `copy.svg` | Duplicate region (region list); Background (replace reference image) |
 | `trash.svg` | Delete region (region list) |
 
 ## Icons in use - the application shell

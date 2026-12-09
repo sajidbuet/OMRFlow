@@ -24,6 +24,7 @@ What does NOT belong here:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import Signal
@@ -1037,6 +1038,102 @@ class ValidationReportDialog(QDialog):
         layout.addWidget(buttons)
 
 
+class StraightenImageDialog(QDialog):
+    """Choose the angle that levels the reference image (lab request, 0.1.1-alpha.3).
+
+    *Auto* measures the tilt from the four corner markers; the angle control
+    then fine-tunes it by hand. Every change is previewed on the canvas through
+    ``on_preview`` - the picture is turned by Qt, nothing is written - and the
+    real rotation happens once, when the dialog is accepted.
+    """
+
+    MAX_DEGREES = 10.0
+    STEP_DEGREES = 0.05
+
+    def __init__(
+        self,
+        *,
+        measure: Callable[[], float | None],
+        on_preview: Callable[[float], None],
+        has_zones: bool,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("straightenImageDialog")
+        self.setWindowTitle("Straighten Image")
+        self._measure = measure
+        self._on_preview = on_preview
+
+        layout = QVBoxLayout(self)
+        intro = QLabel(
+            "Rotate the reference image so the sheet is level. <b>Auto</b> measures "
+            "the tilt from the four corner markers; adjust the angle by hand if "
+            "needed. Positive turns the image counter-clockwise."
+        )
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        if has_zones:
+            caution = QLabel(
+                "Zones are not moved with the image. Straighten before drawing "
+                "zones; the corner markers are detected again afterwards."
+            )
+            caution.setObjectName("straightenZonesWarning")
+            caution.setWordWrap(True)
+            caution.setStyleSheet("color: #9A6A00;")
+            layout.addWidget(caution)
+
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Angle:"))
+        self.angle_spin = QDoubleSpinBox()
+        self.angle_spin.setObjectName("straightenAngleSpin")
+        self.angle_spin.setRange(-self.MAX_DEGREES, self.MAX_DEGREES)
+        self.angle_spin.setSingleStep(self.STEP_DEGREES)
+        self.angle_spin.setDecimals(2)
+        self.angle_spin.setSuffix(" deg")
+        self.angle_spin.valueChanged.connect(self._on_preview)
+        row.addWidget(self.angle_spin, 1)
+        self.auto_button = QPushButton("Auto")
+        self.auto_button.setObjectName("straightenAutoButton")
+        self.auto_button.setToolTip("Measure the tilt from the four corner markers")
+        self.auto_button.clicked.connect(self.measure_automatically)
+        row.addWidget(self.auto_button)
+        layout.addLayout(row)
+
+        self.status_label = QLabel("")
+        self.status_label.setObjectName("straightenStatusLabel")
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Apply")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def angle(self) -> float:
+        """The chosen counter-clockwise rotation, in degrees."""
+        return float(self.angle_spin.value())
+
+    def measure_automatically(self) -> None:
+        """Set the angle from the corner markers, or say why it cannot."""
+        measured = self._measure()
+        if measured is None:
+            self.status_label.setText(
+                "The corner markers were not found well enough to measure the tilt. "
+                "Set the angle by hand."
+            )
+            return
+        self.angle_spin.setValue(round(measured / self.STEP_DEGREES) * self.STEP_DEGREES)
+        self.status_label.setText(f"Measured tilt: {measured:+.2f} deg.")
+
+    def done(self, result: int) -> None:
+        """Always remove the preview; the page applies the real rotation on accept."""
+        self._on_preview(0.0)
+        super().done(result)
+
+
 __all__ = [
     "FALLBACK_IMAGE_HEIGHT",
     "FALLBACK_IMAGE_WIDTH",
@@ -1048,6 +1145,7 @@ __all__ = [
     "QuestionBlockDialog",
     "QuestionSetDialog",
     "RegionDialogBase",
+    "StraightenImageDialog",
     "StudentIdDialog",
     "ValidationReportDialog",
 ]
