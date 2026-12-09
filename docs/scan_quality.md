@@ -142,6 +142,32 @@ makes the measurement meaningless rather than merely aggressive:
 * `review_displacement_pitch` must stay below 0.5, since the probe cannot
   measure unambiguously past that.
 
+## Re-registering onto the printing (engine 1.1)
+
+The same probe also measures a fault the corner markers cannot see: a form
+**printed out of register with its markers**. The black corner markers and the
+coloured form are printed separately, and on some sheets the whole form sits
+a fraction of a bubble spacing away from where the markers say it should be.
+Every site then moves by roughly the same amount, so a projective refit
+explains it completely and the verdict above stays *pass* - yet every bubble
+is sampled off-centre.
+
+When the median raw displacement of the located sites is at least
+`RecognitionOptions.refine_threshold_pitch` (0.15 of a pitch) and at least 12
+sites were located, recognition composes the probe's robust refit with the
+marker transform, warps the original scan once more, and re-probes. The new
+alignment is kept only if the median offset falls below 70% of what it was
+without losing more than two located sites; otherwise the marker alignment
+stands unchanged. The result records `refined_to_print`, `print_offset_pitch`
+and `print_offset_after_pitch`, and `source_transform` is the transform the
+sheet was actually read with. Markers are reported where they were detected.
+Sheets aligned with operator-placed markers are never re-registered.
+
+The verdict reuses the probe measured for this decision, so a sheet is probed
+once (twice only when it is re-registered). On a real 6,400-sheet set the 278
+sheets at or above the threshold went from 0.20-0.45 to a median of 0.03, and
+no sheet below it read differently. See `development/LAB_TEST_FINDINGS.md` #2.
+
 ## Cost
 
 About 5 ms on a 2480×3508 sheet, against the ~130 ms recognition already

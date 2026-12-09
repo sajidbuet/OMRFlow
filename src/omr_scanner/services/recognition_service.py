@@ -76,7 +76,11 @@ from omr_scanner.domain.scan_quality import (
 )
 from omr_scanner.domain.template import IgnoredFieldDefinition
 from omr_scanner.errors import ImagingError, OMRScannerError
-from omr_scanner.imaging.alignment import align_sheet, align_sheet_with_markers
+from omr_scanner.imaging.alignment import (
+    align_sheet,
+    align_sheet_with_markers,
+    reregister_to_print,
+)
 from omr_scanner.imaging.geometry import apply_transform
 from omr_scanner.imaging.metrics import (
     BubbleMeasurement,
@@ -86,6 +90,10 @@ from omr_scanner.imaging.metrics import (
     measure_bubbles,
 )
 from omr_scanner.imaging.models import Point
+from omr_scanner.imaging.page_geometry import (
+    LocalRegistrationReport,
+    measure_local_registration,
+)
 from omr_scanner.recognition.fields import recognise_template, zone_groups
 from omr_scanner.recognition.models import FieldStatus, MarkStatus
 from omr_scanner.services.alignment_service import alignment_config_from_template, load_scan_image
@@ -115,7 +123,7 @@ from omr_scanner.services.recognition_settings import (
     DiagnosticsOptions,
     RecognitionOptions,
 )
-from omr_scanner.services.scan_quality import assess_page_geometry
+from omr_scanner.services.scan_quality import assess_page_geometry, build_probe_sites
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Sequence
@@ -124,7 +132,9 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from numpy.typing import NDArray
 
     from omr_scanner.domain.template import OmrTemplate, Zone
+    from omr_scanner.imaging.config import AlignmentConfig
     from omr_scanner.imaging.models import AlignmentResult, RegistrationMarkerDetection
+    from omr_scanner.imaging.page_geometry import ProbeSite
     from omr_scanner.recognition.models import SheetRecognition
 
 _LOGGER = logging.getLogger(__name__)
@@ -326,6 +336,13 @@ class _MeasuredSheet:
         canonical_height: Canonical page height in pixels.
         source_width: Source scan width in pixels.
         source_height: Source scan height in pixels.
+        probe: The geometry probe measured on :attr:`page`, reused by the
+            scan-quality verdict so the page is not probed twice; ``None`` when
+            neither re-registration nor the verdict asked for it.
+        refined_to_print: Whether :attr:`alignment` is the print-based
+            re-registration rather than the marker-based one.
+        print_offset_pitch: The printed form's median offset after marker
+            registration, in bubble pitches; ``0`` when not measured.
         timings: Load, register and measure durations, already finished -
             :func:`_decide_and_build` adds its own decide/present durations to
             these rather than restarting the clock, so a session's later
@@ -343,6 +360,9 @@ class _MeasuredSheet:
     source_width: int
     source_height: int
     timings: StageTimings
+    probe: LocalRegistrationReport | None = None
+    refined_to_print: bool = False
+    print_offset_pitch: float = 0.0
 
 
 class _SheetMeasurementError(Exception):
@@ -391,8 +411,8 @@ def _measure_sheet(
 
     source_height, source_width = int(image.shape[0]), int(image.shape[1])
 
+    alignment_config = alignment_config_from_template(template)
     try:
-        alignment_config = alignment_config_from_template(template)
         if options.manual_markers:
             values = options.manual_markers
             alignment = align_sheet_with_markers(
@@ -421,6 +441,21 @@ def _measure_sheet(
                 canonical_height=template.page.canonical_height_px,
             )
         ) from exc
+
+    probe: LocalRegistrationReport | None = None
+    refined = False
+    offset_before = 0.0
+    if options.refine_to_print or options.check_page_geometry:
+        sites = build_probe_sites(template)
+        if sites:
+            probe = measure_local_registration(alignment.normalized_image, sites)
+            offset_before = probe.median_displacement_pitch
+            if _should_refine(probe, options):
+                refined_alignment, refined_probe = _refine_to_print(
+                    path, image, alignment, probe, sites, alignment_config
+                )
+                if refined_alignment is not None and refined_probe is not None:
+                    alignment, probe, refined = refined_alignment, refined_probe, True
     clock.mark("register")
 
     page = alignment.normalized_image
@@ -457,7 +492,72 @@ def _measure_sheet(
         source_width=source_width,
         source_height=source_height,
         timings=clock.finish(),
+        probe=probe,
+        refined_to_print=refined,
+        print_offset_pitch=offset_before,
     )
+
+
+_REFINE_MIN_SITES = 12
+"""Fewest located printed sites a print-based re-registration is fitted to.
+Twelve spread over the page over-determine a homography (eight unknowns) by a
+comfortable margin; fewer, and one mis-located site could steer it."""
+
+_REFINE_REQUIRED_GAIN = 0.7
+"""A re-registration is kept only when it brings the printed form's median
+offset below this fraction of what it was."""
+
+
+def _should_refine(probe: LocalRegistrationReport, options: RecognitionOptions) -> bool:
+    """Whether this sheet's printing is far enough off to re-register it."""
+    return (
+        options.refine_to_print
+        and not options.manual_markers
+        and probe.refit_succeeded
+        and len(probe.correction) == 9
+        and probe.matched_count >= _REFINE_MIN_SITES
+        and probe.median_displacement_pitch >= options.refine_threshold_pitch
+    )
+
+
+def _refine_to_print(
+    path: Path,
+    image: NDArray[np.uint8],
+    alignment: AlignmentResult,
+    probe: LocalRegistrationReport,
+    sites: Sequence[ProbeSite],
+    config: AlignmentConfig,
+) -> tuple[AlignmentResult | None, LocalRegistrationReport | None]:
+    """Re-register onto the printed form, and keep it only if it is better.
+
+    Returns:
+        The new alignment and the probe measured on its page, or ``(None,
+        None)`` when the re-registration could not be made or did not bring the
+        printing measurably closer - in which case the marker-based alignment
+        stands, exactly as it would have without this step.
+    """
+    try:
+        candidate = reregister_to_print(image, alignment, probe.correction, config=config)
+    except ImagingError as exc:
+        _LOGGER.info("Scan %s: print-based re-registration failed: %s", path.name, exc)
+        return None, None
+    second = measure_local_registration(candidate.normalized_image, sites)
+    before = probe.median_displacement_pitch
+    after = second.median_displacement_pitch
+    kept = (
+        second.matched_count >= probe.matched_count - 2
+        and after < before * _REFINE_REQUIRED_GAIN
+    )
+    _LOGGER.info(
+        "Scan %s: printed form %.2f pitch off the markers; re-registered to %.2f (%s)",
+        path.name,
+        before,
+        after,
+        "kept" if kept else "discarded",
+    )
+    if not kept:
+        return None, None
+    return candidate, second
 
 
 def _decide_and_build(
@@ -516,6 +616,7 @@ def _decide_and_build(
             template,
             inverse_transform=measured.alignment.inverse_transform_matrix,
             source_size=(measured.source_width, measured.source_height),
+            report=measured.probe,
         )
         if options.check_page_geometry
         else None
@@ -594,6 +695,13 @@ def _decide_and_build(
         timings=timings,
         source_transform=_inverse_transform(measured.alignment),
         manual_markers=options.manual_markers,
+        refined_to_print=measured.refined_to_print,
+        print_offset_pitch=measured.print_offset_pitch,
+        print_offset_after_pitch=(
+            measured.probe.median_displacement_pitch
+            if measured.probe is not None
+            else 0.0
+        ),
     )
 
     _LOGGER.info(

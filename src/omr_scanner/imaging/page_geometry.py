@@ -360,6 +360,12 @@ class LocalRegistrationReport:
         residual_max_pitch: The largest single residual.
         matched_count: How many sites were located.
         elapsed_seconds: Wall-clock duration of the measurement.
+        correction: The robust global homography itself, row-major 3x3, from
+            where the template expects each site to where it was measured on
+            this page (both canonical pixels); ``()`` when the refit did not
+            succeed. Composed with the page's own transform it re-registers the
+            scan onto its *printing* rather than its corner markers - see
+            :func:`~omr_scanner.imaging.alignment.reregister_to_print`.
     """
 
     measurements: tuple[SiteMeasurement, ...] = ()
@@ -371,6 +377,21 @@ class LocalRegistrationReport:
     residual_max_pitch: float = 0.0
     matched_count: int = 0
     elapsed_seconds: float = 0.0
+    correction: tuple[float, ...] = ()
+
+    @property
+    def median_displacement_pitch(self) -> float:
+        """Median raw displacement of the located sites, in lattice units.
+
+        Raw, not residual: how far the printing sits from where the template
+        expects it *before* any refit - the offset a sheet whose form was
+        printed out of register with its corner markers carries everywhere.
+        ``0`` when nothing was located.
+        """
+        values = sorted(
+            item.displacement_pitch for item in self.measurements if item.matched
+        )
+        return _percentile(values, 0.50)
 
     @property
     def site_count(self) -> int:
@@ -421,7 +442,7 @@ def measure_local_registration(
     measurements = tuple(_measure_site(gray, site, active) for site in sites)
     matched = [item for item in measurements if item.matched]
 
-    residuals, refit_ok, rms = _non_projective_residuals(matched)
+    residuals, refit_ok, rms, correction = _non_projective_residuals(matched)
     values = sorted(item.residual_pitch for item in residuals)
     elapsed = (cv2.getTickCount() - started) / cv2.getTickFrequency()
 
@@ -435,6 +456,11 @@ def measure_local_registration(
         residual_max_pitch=values[-1] if values else 0.0,
         matched_count=len(matched),
         elapsed_seconds=float(elapsed),
+        correction=(
+            tuple(float(value) for value in correction.ravel())
+            if correction is not None
+            else ()
+        ),
     )
 
 
@@ -719,7 +745,7 @@ def _parabola_vertex(left: float, middle: float, right: float) -> float:
 # ----------------------------------------------------------------------
 def _non_projective_residuals(
     matched: Sequence[SiteMeasurement],
-) -> tuple[tuple[SiteResidual, ...], bool, float]:
+) -> tuple[tuple[SiteResidual, ...], bool, float, NDArray[np.float64] | None]:
     """Remove the best global projective explanation and return what is left.
 
     A homography is fitted from the expected site centres to the measured ones
@@ -737,7 +763,7 @@ def _non_projective_residuals(
     produce the same answer for the same sheet every time.
     """
     if len(matched) < 4:
-        return (), False, 0.0
+        return (), False, 0.0, None
 
     source = np.array(
         [[item.center_x, item.center_y] for item in matched], dtype=np.float64
@@ -752,7 +778,7 @@ def _non_projective_residuals(
 
     matrix = _fit_homography(source, target)
     if matrix is None:
-        return (), False, 0.0
+        return (), False, 0.0, None
 
     offsets = _reprojection(matrix, source, target)
     lattice = _in_lattice_units(offsets, matched)
@@ -782,7 +808,7 @@ def _non_projective_residuals(
 
     fitted = lattice[keep] if int(keep.sum()) else lattice
     rms = float(np.sqrt(np.mean(np.square(fitted)))) if fitted.size else 0.0
-    return tuple(residuals), True, rms
+    return tuple(residuals), True, rms, matrix
 
 
 def _fit_homography(

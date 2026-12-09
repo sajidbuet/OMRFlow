@@ -12,6 +12,24 @@ produced them, because that is how the work was sequenced and how
 
 ## [Unreleased]
 
+### Changed
+
+- **Sheets whose form was printed off its corner markers are now read from
+  the printing itself** (recognition engine `1.1`). On some sheets the
+  coloured form sits up to about 0.4 of a bubble spacing off the black corner
+  markers, probably a print-registration fault at the press; zones placed by
+  the markers alone then read every bubble off-centre. Each sheet's offset is
+  already measured by the scan-quality check; when it is above 0.15 of a
+  bubble spacing the sheet is re-aligned to its printed form and read again,
+  and the re-alignment is kept only if it brings the printing closer. On a
+  real 6,400-sheet set: 278 sheets re-aligned (median offset 0.03 afterwards),
+  clean roll-number reads on them 226 -> 276, scan-quality *unusable* 24 -> 0;
+  the other 6,122 sheets read exactly as before, and total processing time
+  did not increase. Manually aligned sheets are never re-aligned.
+- A batch started with an earlier build cannot be resumed with this one,
+  because the recognition engine version changed (the existing compatibility
+  check says so); start a new batch or reprocess.
+
 ### Fixed
 
 - **Saving a template failed** ("path is on mount 'E:', start on mount 'D:'")

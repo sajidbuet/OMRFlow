@@ -63,14 +63,18 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 ENGINE_NAME = "omrflow-recognition"
 """Identifier of the recognition engine that produces these results."""
 
-ENGINE_VERSION = "1.0"
+ENGINE_VERSION = "1.1"
 """Version of the recognition *behaviour*.
 
 Bumped when the engine would read the same sheet differently: a changed
 default threshold, a new measurement, a different decision rule. Deliberately
 not the application's release number - the point of this string is to let a
 benchmark say "engine 1.0 scored X on this dataset, engine 1.1 scored Y", which
-is meaningless if it also changes when the About box does."""
+is meaningless if it also changes when the About box does.
+
+History: ``1.1`` re-registers a sheet onto its printed form when the form sits
+off the corner markers (``RecognitionOptions.refine_to_print``); sheets under
+the threshold read exactly as under ``1.0``."""
 
 RESULT_SCHEMA_VERSION = 1
 """Version of the serialised :class:`ScanResult` shape. See the module docstring."""
@@ -593,6 +597,17 @@ class ScanResult:
             aligned to - eight numbers, ``x, y`` per corner in canonical order,
             in source pixels - or empty when the markers were detected. See
             :mod:`omr_scanner.services.manual_alignment`.
+        refined_to_print: Whether the sheet was re-registered onto its printed
+            form because the form sat off the corner markers (see
+            :attr:`~omr_scanner.services.recognition_settings.RecognitionOptions.refine_to_print`).
+            :attr:`source_transform` and every canonical coordinate are then
+            those of the re-registration.
+        print_offset_pitch: Median offset of the printed form from the template
+            after marker registration, in fractions of the bubble pitch -
+            ``0`` when it was not measured.
+        print_offset_after_pitch: The same, measured on the page the sheet was
+            finally read from. Equal to :attr:`print_offset_pitch` when no
+            re-registration was kept.
     """
 
     source_path: Path
@@ -627,6 +642,9 @@ class ScanResult:
     timings: StageTimings = field(default_factory=StageTimings)
     source_transform: tuple[float, ...] = ()
     manual_markers: tuple[float, ...] = ()
+    refined_to_print: bool = False
+    print_offset_pitch: float = 0.0
+    print_offset_after_pitch: float = 0.0
 
     # ------------------------------------------------------------------
     # Convenience accessors used by the GUI, the CSV export and the tests
@@ -760,6 +778,13 @@ class ScanResult:
             # Additive: the operator-placed marker centres this sheet was
             # aligned to (source px, canonical corner order), or empty.
             "manual_markers": [_encode_value(item) for item in self.manual_markers],
+            # Additive: whether the sheet was re-registered onto its printing,
+            # and the printed form's offset before and after.
+            "print_registration": {
+                "refined": self.refined_to_print,
+                "offset_pitch": _encode_value(self.print_offset_pitch),
+                "offset_after_pitch": _encode_value(self.print_offset_after_pitch),
+            },
             # Through the same encoder as every nested value, so the "JSON has
             # no NaN" rule holds for a top-level number too.
             "elapsed_seconds": _encode_value(self.elapsed_seconds),
@@ -789,6 +814,7 @@ class ScanResult:
         template = payload.get("template") or {}
         geometry = payload.get("geometry") or {}
         quality = payload.get("quality")
+        print_registration = payload.get("print_registration") or {}
 
         return cls(
             source_path=Path(payload.get("source_path", payload.get("source_name", ""))),
@@ -843,6 +869,11 @@ class ScanResult:
             ),
             manual_markers=tuple(
                 float(item or 0.0) for item in payload.get("manual_markers", ())
+            ),
+            refined_to_print=bool(print_registration.get("refined", False)),
+            print_offset_pitch=float(print_registration.get("offset_pitch") or 0.0),
+            print_offset_after_pitch=float(
+                print_registration.get("offset_after_pitch") or 0.0
             ),
         )
 

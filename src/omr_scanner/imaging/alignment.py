@@ -43,6 +43,7 @@ Invariants:
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import time
 from typing import TYPE_CHECKING
@@ -50,6 +51,7 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from omr_scanner.errors import AlignmentTransformError
 from omr_scanner.imaging.config import AlignmentConfig
 from omr_scanner.imaging.geometry import (
     invert_transform,
@@ -358,6 +360,65 @@ def align_sheet_with_markers(
         inverse_transform_matrix=inverse,
         metrics=metrics,
         warnings=tuple(warnings),
+    )
+
+
+def reregister_to_print(
+    image: NDArray[np.uint8],
+    alignment: AlignmentResult,
+    correction: Sequence[float],
+    *,
+    config: AlignmentConfig,
+) -> AlignmentResult:
+    """Re-register a scan onto its printed form instead of its corner markers.
+
+    ``alignment`` maps the scan so that the four corner markers land where the
+    template expects them. On a sheet whose form was printed out of register
+    with those markers - a different print run, the black markers and the
+    coloured form misaligned on the press - every zone is then offset by the
+    same amount. ``correction`` is the homography the geometry probe fitted
+    from where the template expects its printing to where the printing was
+    measured on ``alignment``'s page
+    (:attr:`~omr_scanner.imaging.page_geometry.LocalRegistrationReport.correction`).
+
+    A template point ``p`` is printed at ``correction(p)`` on the page, which
+    is ``inverse(correction(p))`` on the scan. The re-registered transform is
+    therefore ``inv(correction) @ transform``, and its inverse
+    ``inverse @ correction``. The scan is warped once more with it, from the
+    original pixels, so no resampling is compounded.
+
+    Args:
+        image: The scan as loaded - the same pixels ``alignment`` was fitted
+            to, at full resolution.
+        alignment: The marker-based registration.
+        correction: Row-major 3x3 template-to-page homography.
+        config: The alignment configuration ``alignment`` was made with; it
+            supplies the canonical page size.
+
+    Returns:
+        A copy of ``alignment`` with the new page and transforms. Markers,
+        orientation, metrics and warnings are unchanged: the markers were found
+        where they were found, and the result says so.
+
+    Raises:
+        AlignmentTransformError: ``correction`` is not an invertible 3x3 matrix.
+    """
+    values = np.asarray(tuple(correction), dtype=np.float64)
+    if values.size != 9 or not np.all(np.isfinite(values)):
+        raise AlignmentTransformError(
+            "The print-based correction is not a finite 3x3 matrix",
+            user_message="The sheet could not be aligned to its printing.",
+        )
+    matrix: NDArray[np.float64] = values.reshape(3, 3)
+    transform = invert_transform(matrix) @ alignment.transform_matrix
+    transform = transform / transform[2, 2]
+    inverse = invert_transform(transform)
+    normalized = _warp(image, transform=transform, config=config)
+    return dataclasses.replace(
+        alignment,
+        normalized_image=normalized,
+        transform_matrix=transform,
+        inverse_transform_matrix=inverse,
     )
 
 

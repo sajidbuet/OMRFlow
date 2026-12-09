@@ -99,6 +99,15 @@ class DiagnosticsOptions:
         return self.directory / name
 
 
+DEFAULT_REFINE_THRESHOLD_PITCH = 0.15
+"""Median offset of the printed form from the template, in bubble pitches,
+above which recognition re-registers a sheet onto its printing. On a real
+6,400-sheet set (2026-12-09) 6,104 of 6,384 registered sheets measured below
+it and the misprinted group 0.20-0.45; the 278 sheets at or above it were
+re-registered to a median of 0.03 and no sheet below it read differently.
+See ``development/LAB_TEST_FINDINGS.md`` #2."""
+
+
 @dataclass(frozen=True, slots=True)
 class RecognitionOptions:
     """Engine-level options for reading one sheet.
@@ -144,6 +153,17 @@ class RecognitionOptions:
             result then carries ``MANUAL_MARKERS`` so it stays flagged.
         manual_quarter_turns: How the page lay when ``manual_markers`` were
             placed (clockwise quarter turns from upright). Recorded only.
+        refine_to_print: Re-register a sheet onto its *printed form* when the
+            form sits measurably off the corner markers - a form printed out of
+            register with its markers (``development/LAB_TEST_FINDINGS.md`` #2).
+            The geometry probe that measures the offset runs on every sheet
+            anyway; the extra warp and re-measure are paid only by sheets over
+            :attr:`refine_threshold_pitch`, and kept only when they bring the
+            printing closer. Never applied to ``manual_markers``: an operator
+            approved exactly that alignment.
+        refine_threshold_pitch: The median printed-feature offset, in
+            fractions of the bubble pitch, above which a sheet is
+            re-registered.
 
     Immutability:
         Frozen, and every field is itself immutable or a plain value, so one
@@ -160,6 +180,8 @@ class RecognitionOptions:
     diagnostics: DiagnosticsOptions = field(default_factory=DiagnosticsOptions)
     manual_markers: tuple[float, ...] = ()
     manual_quarter_turns: int = 0
+    refine_to_print: bool = True
+    refine_threshold_pitch: float = DEFAULT_REFINE_THRESHOLD_PITCH
 
     def __post_init__(self) -> None:
         """Reject values that would fail later, in the middle of a batch."""
@@ -201,6 +223,7 @@ __all__ = [
     "DEFAULT_OPTIONS",
     "DEFAULT_PREVIEW_MAX_DIMENSION",
     "DEFAULT_QUALITY_SAMPLE_MAX_DIMENSION",
+    "DEFAULT_REFINE_THRESHOLD_PITCH",
     "DiagnosticsOptions",
     "RecognitionOptions",
 ]

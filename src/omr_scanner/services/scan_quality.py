@@ -194,6 +194,7 @@ def assess_page_geometry(
     thresholds: ScanQualityThresholds | None = None,
     probe_config: LocalRegistrationConfig | None = None,
     sites: Sequence[ProbeSite] | None = None,
+    report: LocalRegistrationReport | None = None,
 ) -> ScanQualityAssessment:
     """Judge one rectified page's geometry against ``template``.
 
@@ -212,6 +213,9 @@ def assess_page_geometry(
         probe_config: The measurement's tunables; defaults when omitted.
         sites: Pre-built probe geometry, to avoid rebuilding it per sheet in a
             batch. Built from ``template`` when omitted.
+        report: The probe already measured on ``page`` with ``sites`` (or
+            ``template``'s own), so a page recognition has just probed is not
+            probed twice. Measured here when omitted.
 
     Returns:
         The assessment. Never raises for an unmeasurable page: a blank sheet, a
@@ -237,7 +241,8 @@ def assess_page_geometry(
             issues=_coverage_issues(template, uncovered, limits),
         )
 
-    report = measure_local_registration(page, probes, config=probe_config)
+    if report is None:
+        report = measure_local_registration(page, probes, config=probe_config)
     return _verdict(template, report, coverage, uncovered, limits)
 
 
