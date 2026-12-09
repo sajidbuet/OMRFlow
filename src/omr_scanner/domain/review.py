@@ -112,7 +112,7 @@ class ConflictType(StrEnum):
     # -- operator-initiated ---------------------------------------------
     BORDERLINE = "borderline"
     """A value the machine decided, but close to a threshold, that an operator
-    asked to check (0.1.1-alpha.3).
+    asked to check.
 
     **Not raised by recognition.** Resolve's *Borderline...* list finds
     answers, Student ID and set-code positions whose reading sits within an

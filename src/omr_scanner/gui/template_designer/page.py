@@ -369,7 +369,7 @@ class TemplateDesignerPage(WorkflowPage):
 
         # -- Reference image ----------------------------------------------------
         self.change_background_action = self._add_toolbar_action(
-            icon_name="copy", text="Background",
+            icon_name="copy", text="Background", icon_only=True,
             tooltip=(
                 "Replace the reference image with another scan of the same sheet; "
                 "zones are kept, and the scan is aligned to the template's markers"
@@ -377,7 +377,7 @@ class TemplateDesignerPage(WorkflowPage):
             callback=self.change_background_image,
         )
         self.straighten_action = self._add_toolbar_action(
-            icon_name="rotate-ccw", text="Straighten",
+            icon_name="rotate-ccw", text="Straighten", icon_only=True,
             tooltip="Rotate the reference image so the sheet is level (auto or by hand)",
             callback=self.straighten_background,
         )
@@ -884,7 +884,7 @@ class TemplateDesignerPage(WorkflowPage):
         return Path.home()
 
     # ------------------------------------------------------------------
-    # Reference image: replace or straighten (lab request, 0.1.1-alpha.3)
+    # Reference image: replace or straighten (lab request)
     # ------------------------------------------------------------------
     def change_background_image(self) -> None:
         """Toolbar > Background: replace the reference image, keeping every zone."""

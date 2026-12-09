@@ -1039,7 +1039,7 @@ class ValidationReportDialog(QDialog):
 
 
 class StraightenImageDialog(QDialog):
-    """Choose the angle that levels the reference image (lab request, 0.1.1-alpha.3).
+    """Choose the angle that levels the reference image (lab request).
 
     *Auto* measures the tilt from the four corner markers; the angle control
     then fine-tunes it by hand. Every change is previewed on the canvas through

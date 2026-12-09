@@ -690,7 +690,7 @@ class ResolvePage(WorkflowPage):
         batch_row.addWidget(self.source_filter, stretch=1)
         self.source_filter_label.setVisible(False)
         self.source_filter.setVisible(False)
-        # Optional checking (0.1.1-alpha.3): values decided close to a
+        # Optional checking: values decided close to a
         # threshold are listed on request, never queued unless ticked.
         self.borderline_button = QPushButton("Borderline...")
         self.borderline_button.setObjectName("borderlineButton")

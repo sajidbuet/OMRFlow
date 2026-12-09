@@ -1,6 +1,6 @@
 """Find readings close to a threshold, and queue the ones an operator picks.
 
-Lab request for 0.1.1-alpha.3: let an operator see, and optionally check, the
+Lab request: let an operator see, and optionally check, the
 values the machine decided but only just - without putting them in everyone's
 queue. Recognition is unchanged: nothing here re-reads a sheet or alters a
 result.

@@ -1,7 +1,7 @@
 """Preparing a template's reference image: replace it, or straighten it.
 
 The Template Designer draws a template over a *reference image* - a scan of
-the sheet. Two lab requests for 0.1.1-alpha.3 change that image during an
+the sheet. Two lab requests change that image during an
 edit, without touching the zones already drawn:
 
 * **Change background image.** A different scan of the same sheet replaces the

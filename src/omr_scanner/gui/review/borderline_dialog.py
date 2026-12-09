@@ -1,6 +1,6 @@
 """Resolve > Borderline...: list readings close to a threshold, queue chosen ones.
 
-Optional checking (0.1.1-alpha.3). The operator sets how close counts and
+Optional checking. The operator sets how close counts and
 what to look at, presses *Find*, ticks the items worth a look, and adds them to
 the queue as *Borderline (requested)* items - resolved like any other.
 
