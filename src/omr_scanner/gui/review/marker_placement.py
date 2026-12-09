@@ -70,12 +70,15 @@ class MarkerPlacementBar(QWidget):
         scale_layout(row, spacing=6)
         outer.addLayout(row)
 
-        self.place_button = QPushButton("Fix alignment...")
+        self.place_button = QPushButton("Adjust alignment...")
         self.place_button.setObjectName("placeMarkersButton")
         self.place_button.setCheckable(True)
         self.place_button.setToolTip(
-            "For a folded or damaged sheet: place the four alignment markers by "
-            "hand on the original scan and re-read the sheet with them"
+            "Place or move the four alignment markers on the original scan, and "
+            "say which edge is the top of the sheet, watching the template's "
+            "bubbles follow; then re-read the sheet with them. Starts from the "
+            "detected markers when the sheet registered; for a folded or damaged "
+            "sheet, click them or estimate the hidden one."
         )
         self.place_button.toggled.connect(self._on_place_toggled)
         row.addWidget(self.place_button)
@@ -85,6 +88,7 @@ class MarkerPlacementBar(QWidget):
         for side in TopSide:
             self.top_combo.addItem(side.label, side.value)
         self.top_combo.setToolTip("Which edge of the scan the top of the sheet is at")
+        self.top_combo.currentIndexChanged.connect(lambda _index: self.points_changed.emit())
         row.addWidget(self.top_combo)
 
         self.estimate_button = QPushButton("Estimate 4th marker")

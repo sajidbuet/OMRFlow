@@ -118,7 +118,13 @@ class TestManualAlignment:
         assert bar.placing
         assert bar.estimated_corner == "top_right"
         assert page.original_view._overlay.show_markers is True
-        assert len(page.original_view._overlay._markers) == 4
+        # The four markers, the orientation mark, and the template's bubbles
+        # projected through them: the live preview of the alignment.
+        roles = [marker.role for marker in page.original_view._overlay._markers]
+        assert len(roles) == 5
+        assert "top_right estimated" in roles
+        assert "orientation mark" in roles
+        assert page.original_view._overlay._bubbles
         assert bar.apply_button.isEnabled()
 
         with qtbot.waitSignal(page.manual_alignment_applied, timeout=SHEET_TIMEOUT_MS):
@@ -179,6 +185,60 @@ class TestManualAlignment:
         qtbot.waitUntil(lambda: bar.apply_button.isEnabled(), timeout=SHEET_TIMEOUT_MS)
         qtbot.waitUntil(lambda: "could not" in bar.status_label.text(), timeout=SHEET_TIMEOUT_MS)
         assert ConflictType.REGISTRATION_FAILED in _types(page, batch_id)
+
+
+def _approve_estimate(qtbot, page: ResolvePage) -> None:
+    """Hand-align the folded sheet, then open its alignment warning (registered)."""
+    _select_registration_failure(qtbot, page)
+    bar = page.marker_bar
+    bar.estimate_button.click()
+    qtbot.waitUntil(lambda: len(bar.points) == 4, timeout=SHEET_TIMEOUT_MS)
+    with qtbot.waitSignal(page.manual_alignment_applied, timeout=SHEET_TIMEOUT_MS):
+        bar.apply_button.click()
+    row = next(
+        index
+        for index, item in enumerate(page.state.conflicts)
+        if item.conflict_type is ConflictType.ALIGNMENT_WARNING
+    )
+    page.queue_table.clearSelection()
+    with qtbot.waitSignal(page.sheet_ready, timeout=SHEET_TIMEOUT_MS):
+        page.queue_table.selectRow(row)
+
+
+class TestDetectedAlignmentOnTheOriginal:
+    def test_show_markers_draws_the_detected_markers_and_template_fit(
+        self, qtbot, page: ResolvePage
+    ):
+        _approve_estimate(qtbot, page)
+        overlay = page.original_view._overlay
+        page.markers_toggle.setChecked(False)
+        assert not overlay._markers
+        page.markers_toggle.setChecked(True)
+        roles = {marker.role for marker in overlay._markers}
+        assert roles == {"top_left", "top_right", "bottom_right", "bottom_left",
+                         "orientation mark"}
+        assert overlay.show_markers and overlay.show_bubbles
+        assert page.original_note.text().startswith("Manually aligned")
+        assert "read as: top of sheet is up" in page.original_note.text().casefold()
+
+    def test_adjusting_starts_from_the_detected_markers(
+        self, qtbot, page: ResolvePage, folded_batch
+    ):
+        _batch_id, true_markers = folded_batch
+        _approve_estimate(qtbot, page)
+        bar = page.marker_bar
+        bar.place_button.click()
+        assert len(bar.points) == 4
+        for (x, y), (tx, ty) in zip(sorted(bar.points), sorted(true_markers), strict=True):
+            assert abs(x - tx) < 15 and abs(y - ty) < 15
+        assert bar.apply_button.isEnabled()
+
+        # Moving one marker moves the projected bubbles with it.
+        before = page.original_view._overlay._bubbles[0]
+        x, y = bar.points[0]
+        page.original_view.clicked_scene_point.emit(x + 6, y + 6)
+        after = page.original_view._overlay._bubbles[0]
+        assert (after.x, after.y) != (before.x, before.y)
 
 
 class TestStaleSheetLoads:

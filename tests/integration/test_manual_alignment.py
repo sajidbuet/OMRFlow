@@ -33,9 +33,11 @@ from omr_scanner.services.manual_alignment import (
     ManualAlignmentError,
     TopSide,
     canonical_points,
+    detected_alignment,
     estimate_markers,
     manual_markers_by_path,
     order_by_image_corner,
+    project_template,
     reread_with_markers,
     stored_manual_markers,
 )
@@ -277,3 +279,47 @@ class TestReread:
         # Without them, the folded sheet fails exactly as it did at first.
         plain = process_batch(paths, template, options=BatchOptions(), workers=1)
         assert plain.processed[1].result.registration is RegistrationStatus.FAILED
+
+
+class TestDetectedAlignment:
+    """What Resolve draws on the original scan for a registered sheet."""
+
+    @pytest.mark.parametrize(
+        ("rotation", "side"),
+        [
+            (None, TopSide.UP),
+            (cv2.ROTATE_180, TopSide.DOWN),
+            (cv2.ROTATE_90_CLOCKWISE, TopSide.RIGHT),
+            (cv2.ROTATE_90_COUNTERCLOCKWISE, TopSide.LEFT),
+        ],
+    )
+    def test_the_top_side_is_read_from_the_markers(
+        self, sheets, template, tmp_path: Path, rotation, side
+    ):
+        path = sheets["clean"]
+        if rotation is not None:
+            path = tmp_path / "turned.png"
+            cv2.imwrite(str(path), cv2.rotate(cv2.imread(str(sheets["clean"])), rotation))
+        result = recognise_scan(path, template)
+        detected = detected_alignment(result)
+        assert detected is not None
+        assert detected.top_side is side
+
+    def test_the_projection_puts_the_template_on_the_printing(self, sheets, template):
+        result = recognise_scan(sheets["clean"], template)
+        detected = detected_alignment(result)
+        assert detected is not None
+        projected = project_template(template, detected.ordered(), detected.top_side)
+        # The template's markers land on the detected ones ...
+        for (x, y), (px, py) in zip(projected.markers, detected.ordered(), strict=True):
+            assert (x, y) == pytest.approx((px, py), abs=0.5)
+        # ... and every template bubble is projected.
+        assert len(projected.bubbles) == template_bubble_count(template)
+
+    def test_an_unregistered_sheet_has_no_detected_alignment(self, sheets, template):
+        result = recognise_scan(sheets["folded"], template)
+        assert detected_alignment(result) is None
+
+
+def template_bubble_count(template: OmrTemplate) -> int:
+    return sum(zone.bubble_count for zone in template.zones if zone.grid is not None)

@@ -38,6 +38,16 @@ produced them, because that is how the work was sequenced and how
   modified), and undo/redo brings the previous image back. A template not
   yet saved keeps the image in a temporary folder until it is saved, then
   copies it beside the template.
+- Resolve, **Original scan** tab: **Show markers** (now bold, and renamed
+  from *Markers*) draws the four corner markers and the orientation mark as
+  detected, and the template's bubbles projected through those markers; the
+  note under the scan says which way up the sheet was read.
+- Resolve: **Adjust alignment...** (was *Fix alignment...*) works on any
+  sheet. On a registered sheet it starts from the detected markers and top
+  edge; moving a marker or changing the top edge redraws the projected
+  bubbles live. Approving re-reads the sheet exactly with those markers (no
+  print re-registration on top), flags it manually aligned and records the
+  approval in the audit log.
 
 ### Changed
 

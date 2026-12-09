@@ -178,6 +178,21 @@ What to expect:
 Full detail — every kind of conflict, what the defaults are and why, and what
 the audit record does and does not guarantee — is in `docs/conflict_review.md`.
 
+### Checking how a sheet was aligned
+
+On the **Original scan** tab, tick **Show markers** to see what the engine
+found: the four corner markers, the orientation mark, and the template's
+bubbles drawn where those markers put them. The note under the scan says which
+way up the sheet was read (for example *top of sheet is down (upside down)*).
+If the bubbles do not sit on the printed circles, the sheet was aligned wrongly.
+
+**Adjust alignment...** works on any sheet in the queue, not only one that
+failed to register. On a registered sheet it starts from the detected markers
+and top edge: move the one that is wrong (click near it), or change the top
+edge, and watch the bubbles follow. **Approve & re-read** reads the sheet
+exactly as approved — no automatic correction is applied on top — flags it as
+manually aligned, and records the approval under your name.
+
 ### A folded or damaged sheet that would not register
 
 A sheet whose corner markers could not all be found (folded, torn, or turned
@@ -188,9 +203,11 @@ the wrong way) arrives as **Registration failed**. To read it anyway:
    completes a missing fourth from the other three, and picks which edge is the
    top of the sheet. Check every point on the scan — the estimated one is
    labelled.
-   Or press **Fix alignment...**, choose the top edge in the box beside it, and
-   click the four corner markers yourself in any order. Clicking near a point
-   moves it; **Clear** starts again.
+   Or press **Adjust alignment...**, choose the top edge in the box beside it,
+   and click the four corner markers yourself in any order. Clicking near a
+   point moves it; **Clear** starts again. Once four are placed, the template's
+   bubbles are drawn where those markers put them, so you can see whether they
+   sit on the printed circles before approving.
 3. Press **Approve & re-read** and confirm.
 
 The sheet is read again with those markers and its answers count. It stays in

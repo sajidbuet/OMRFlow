@@ -272,6 +272,139 @@ def suggest_top_side(
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class DetectedAlignment:
+    """Where recognition found a sheet's markers, on the original scan.
+
+    Attributes:
+        points: The four marker centres in source pixels, keyed by canonical
+            role (``"top_left"`` is the *sheet's* top-left, wherever it lies
+            in the image).
+        top_side: Which edge of the scan the top of the sheet was found at.
+    """
+
+    points: dict[str, tuple[float, float]]
+    top_side: TopSide
+
+    def ordered(self) -> tuple[tuple[float, float], ...]:
+        """The four points in canonical role order."""
+        return tuple(self.points[role] for role in IMAGE_CORNERS)
+
+
+def detected_alignment(result: ScanResult) -> DetectedAlignment | None:
+    """The markers and orientation a recognised sheet was read with, or ``None``.
+
+    Read from the stored result: its markers (source pixels) and its transform.
+    The top side is the image corner the sheet's top-left marker lies nearest:
+    top-left of the image for an upright sheet, top-right for one turned a
+    quarter clockwise, and so on - the same convention as :class:`TopSide`.
+    """
+    points = {marker.role: (marker.x, marker.y) for marker in result.markers}
+    if set(points) != set(IMAGE_CORNERS) or result.source_width <= 0:
+        return None
+    by_corner = order_by_image_corner(list(points.values()))
+    top_left = points["top_left"]
+    index = min(
+        range(4),
+        key=lambda i: math.hypot(by_corner[i][0] - top_left[0], by_corner[i][1] - top_left[1]),
+    )
+    side = {0: TopSide.UP, 1: TopSide.RIGHT, 2: TopSide.DOWN, 3: TopSide.LEFT}[index]
+    return DetectedAlignment(points=points, top_side=side)
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectedTemplate:
+    """The template drawn onto an original scan through four marker points.
+
+    Attributes:
+        bubbles: ``(x, y, width, height)`` per bubble, source pixels - centre
+            and size of where the template expects each bubble on the scan.
+        markers: The template's own marker centres mapped back, in canonical
+            role order (they coincide with the points used).
+        orientation_mark: Where the template's orientation mark lands.
+    """
+
+    bubbles: tuple[tuple[float, float, float, float], ...]
+    markers: tuple[tuple[float, float], ...]
+    orientation_mark: tuple[float, float]
+
+
+def project_template(
+    template: OmrTemplate, points: Sequence[tuple[float, float]], top_side: TopSide
+) -> ProjectedTemplate:
+    """Map the template's bubbles onto the scan as these four markers would.
+
+    The live preview of a marker adjustment: the operator moves a marker and
+    sees immediately whether every bubble outline still sits on its printed
+    circle. Pure geometry - one homography from the template's marker centres
+    to ``points`` - so it is cheap enough to run on every click.
+
+    Raises:
+        ManualAlignmentError: The points cannot define a page.
+    """
+    import cv2
+    import numpy as np
+
+    flat = canonical_points(points, top_side)
+    width = template.page.canonical_width_px
+    height = template.page.canonical_height_px
+    centres = {marker.role.value: marker.center for marker in template.registration_markers}
+    source = np.array(
+        [[centres[role].x * width, centres[role].y * height] for role in IMAGE_CORNERS],
+        dtype=np.float32,
+    )
+    target = np.array([[flat[i], flat[i + 1]] for i in range(0, 8, 2)], dtype=np.float32)
+    matrix = cv2.getPerspectiveTransform(source, target)
+    if not np.all(np.isfinite(matrix)):
+        raise ManualAlignmentError(
+            "The placed markers do not define a page",
+            user_message="These four points do not outline a sheet.",
+        )
+
+    canonical: list[tuple[float, float, float, float]] = []
+    for zone in template.zones:
+        grid = zone.grid
+        if grid is None or zone.bubble_count == 0:
+            continue
+        rows = getattr(zone.field, "rows", 0)
+        columns = getattr(zone.field, "columns", 0)
+        for row in range(rows):
+            for column in range(columns):
+                centre = grid.bubble_center(row, column)
+                canonical.append(
+                    (
+                        centre.x * width,
+                        centre.y * height,
+                        grid.bubble_size.width * width,
+                        grid.bubble_size.height * height,
+                    )
+                )
+
+    def mapped(xy: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        if not xy:
+            return []
+        array = np.array(xy, dtype=np.float32).reshape(-1, 1, 2)
+        out = cv2.perspectiveTransform(array, matrix).reshape(-1, 2)
+        return [(float(x), float(y)) for x, y in out]
+
+    centres_out = mapped([(x, y) for x, y, _w, _h in canonical])
+    edges_out = mapped([(x + w / 2.0, y) for x, y, w, _h in canonical])
+    lower_out = mapped([(x, y + h / 2.0) for x, y, _w, h in canonical])
+    bubbles = tuple(
+        (
+            cx,
+            cy,
+            2.0 * math.hypot(ex - cx, ey - cy),
+            2.0 * math.hypot(lx - cx, ly - cy),
+        )
+        for (cx, cy), (ex, ey), (lx, ly) in zip(centres_out, edges_out, lower_out, strict=True)
+    )
+    mark = template.orientation_marker.center
+    (mark_xy,) = mapped([(mark.x * width, mark.y * height)])
+    marker_xy = tuple(mapped([(float(x), float(y)) for x, y in source.tolist()]))
+    return ProjectedTemplate(bubbles=bubbles, markers=marker_xy, orientation_mark=mark_xy)
+
+
 def stored_manual_markers(database: ProjectDatabase, scan_id: int) -> tuple[float, ...]:
     """The operator-placed markers a scan's current result was read with, or ``()``."""
     from omr_scanner.services import batch_store
@@ -420,13 +553,17 @@ def reread_with_markers(
 
 __all__ = [
     "IMAGE_CORNERS",
+    "DetectedAlignment",
     "ManualAlignmentError",
     "MarkerEstimate",
+    "ProjectedTemplate",
     "TopSide",
     "canonical_points",
+    "detected_alignment",
     "estimate_markers",
     "manual_markers_by_path",
     "order_by_image_corner",
+    "project_template",
     "reread_with_markers",
     "stored_manual_markers",
     "suggest_top_side",

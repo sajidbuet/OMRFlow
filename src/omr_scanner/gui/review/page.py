@@ -111,6 +111,7 @@ from omr_scanner.gui.error_reporting import report_error
 from omr_scanner.gui.file_actions import copy_text, reveal_in_file_manager
 from omr_scanner.gui.icons import load_icon
 from omr_scanner.gui.pages.base_page import WorkflowPage
+from omr_scanner.gui.review import original_overlay
 from omr_scanner.gui.review.history_dialog import HistoryDialog
 from omr_scanner.gui.review.lanes import (
     bounds_of,
@@ -1081,7 +1082,8 @@ class ResolvePage(WorkflowPage):
         # Folded sheets: place (or approve an estimate of) the four alignment
         # markers here and re-read the sheet with them.
         self.marker_bar = MarkerPlacementBar()
-        self.marker_bar.points_changed.connect(self._draw_placed_markers)
+        self.marker_bar.points_changed.connect(self._draw_original_overlay)
+        self.marker_bar.placing_changed.connect(self._start_from_detected_markers)
         self.marker_bar.estimate_requested.connect(self._estimate_markers)
         self.marker_bar.apply_requested.connect(self._apply_placed_markers)
         self.original_view.clicked_scene_point.connect(self.marker_bar.add_point)
@@ -1098,11 +1100,15 @@ class ResolvePage(WorkflowPage):
         overlay_layout = QHBoxLayout(overlay_bar)
         overlay_layout.setContentsMargins(0, 0, 4, 0)
         scale_layout(overlay_layout, spacing=Spacing.SM)
-        self.markers_toggle = QCheckBox("Markers")
+        self.markers_toggle = QCheckBox("Show markers")
         self.markers_toggle.setObjectName("reviewMarkersToggle")
+        self.markers_toggle.setStyleSheet("QCheckBox { font-weight: 600; }")
         self.markers_toggle.setToolTip(
             "Show the alignment markers as detected (green = where expected, red = "
-            "displaced) and where the template expects them (blue cross)"
+            "displaced) and where the template expects them (blue cross). On the "
+            "Original scan tab: the four markers and the orientation mark as the "
+            "engine found them, which way up the sheet was, and the template's "
+            "bubbles drawn where those markers put them."
         )
         self.all_marks_toggle = QCheckBox("All marks")
         self.all_marks_toggle.setObjectName("reviewAllMarksToggle")
@@ -1171,6 +1177,7 @@ class ResolvePage(WorkflowPage):
             return
         for view in (self.normalised_view, self.zoom_view):
             self._apply_rectified_overlay(view, conflict)
+        self._draw_original_overlay()
 
     def _build_decision_panel(self) -> QWidget:
         """Build the evidence display and the action controls.
@@ -2595,7 +2602,14 @@ class ResolvePage(WorkflowPage):
             self.original_view.set_scan_quality(None)
             self.original_view.set_overlay_visible(zones=False, bubbles=False, empty=False)
             self.original_view.fit_to_window()
+            self._draw_original_overlay()
             self._describe_original_location(conflict)
+            detected = self._detected_alignment()
+            if detected is not None:
+                self.original_note.setText(
+                    f"Read as: {detected.top_side.label.lower()}. "
+                    + self.original_note.text()
+                )
             if result is not None and result.manual_markers:
                 self.original_note.setText(
                     "Manually aligned: this sheet was read with alignment markers an "
@@ -2764,38 +2778,74 @@ class ResolvePage(WorkflowPage):
     # ------------------------------------------------------------------
     # Manual alignment of a folded sheet
     # ------------------------------------------------------------------
-    def _draw_placed_markers(self) -> None:
-        """Draw the placed (or estimated) markers on the original scan.
+    def _detected_alignment(self) -> manual_alignment.DetectedAlignment | None:
+        """The markers and top side the loaded sheet was read with, if registered."""
+        bundle = self.state.bundle
+        if bundle is None or bundle.result is None or bundle.original is None:
+            return None
+        return manual_alignment.detected_alignment(bundle.result)
 
-        The original view's scene is the scan's own pixels, so a marker is drawn
-        with its source position as both its "detected" and "expected" point.
+    def _draw_original_overlay(self) -> None:
+        """Draw markers, orientation mark and template fit on the original scan.
+
+        While markers are being placed: the points, and once there are four the
+        template projected through them - the live preview of the adjustment.
+        Otherwise, with *Show markers* on: what the engine detected.
         """
         bar = self.marker_bar
         view = self.original_view
-        if not bar.placing or not bar.points:
-            view.set_overlay((), (), ())
-            view.set_overlay_visible(zones=False, bubbles=False, empty=False, markers=False)
-            return
-        estimated = bar.estimated_corner
-        markers = tuple(
-            MarkerView(
-                role=(
-                    f"{index + 1} estimated"
-                    if estimated and point == self._estimated_point
-                    else str(index + 1)
-                ),
-                x=point[0],
-                y=point[1],
-                score=1.0,
-                canonical_x=point[0],
-                canonical_y=point[1],
-                expected_x=point[0],
-                expected_y=point[1],
-            )
-            for index, point in enumerate(bar.points)
+        template = self.state.template
+        bubbles: tuple[BubbleView, ...] = ()
+        markers: tuple[MarkerView, ...] = ()
+        if bar.placing:
+            points = bar.points
+            if len(points) == 4 and template is not None:
+                side = bar.top_side()
+                with contextlib.suppress(manual_alignment.ManualAlignmentError):
+                    bubbles, markers = original_overlay.projected_overlay(
+                        manual_alignment.project_template(template, points, side),
+                        estimated_role=_canonical_role(bar.estimated_corner, side),
+                    )
+            if not markers:
+                markers = original_overlay.numbered_points(points, self._estimated_point)
+        elif self.markers_toggle.isChecked() and template is not None:
+            detected = self._detected_alignment()
+            if detected is not None:
+                with contextlib.suppress(manual_alignment.ManualAlignmentError):
+                    bubbles, markers = original_overlay.projected_overlay(
+                        manual_alignment.project_template(
+                            template, detected.ordered(), detected.top_side
+                        )
+                    )
+        view.set_overlay((), bubbles, markers)
+        view.set_overlay_visible(
+            zones=False,
+            bubbles=bool(bubbles),
+            empty=bool(bubbles),
+            markers=bool(markers),
+            status_symbols=False,
+            status_colors=False,
         )
-        view.set_overlay((), (), markers)
-        view.set_overlay_visible(zones=False, bubbles=False, empty=False, markers=True)
+
+    def _start_from_detected_markers(self, placing: bool) -> None:
+        """Entering placement on a registered sheet: start from what was detected.
+
+        The operator then moves only the marker that is wrong, watching the
+        template's bubbles follow, rather than clicking all four again.
+        """
+        bar = self.marker_bar
+        if not placing or bar.points:
+            return
+        detected = self._detected_alignment()
+        if detected is None:
+            return
+        self._estimated_point = None
+        bar.set_top_side(detected.top_side)
+        bar.set_points(list(detected.ordered()))
+        bar.set_status(
+            "Starting from the detected markers. Click near a marker to move it, or "
+            "change which edge is the top; the bubbles follow. Approve to re-read."
+        )
 
     def _current_source_path(self) -> Path | None:
         """The loaded sheet's file, when it is the selected conflict's sheet and on screen."""
@@ -5995,6 +6045,14 @@ def _evidence_html(
         )
     return "".join(lines)
 
+
+
+def _canonical_role(image_corner: str, side: manual_alignment.TopSide) -> str:
+    """The sheet's corner role for a point at ``image_corner`` of the scan."""
+    if image_corner not in manual_alignment.IMAGE_CORNERS:
+        return ""
+    index = manual_alignment.IMAGE_CORNERS.index(image_corner)
+    return manual_alignment.IMAGE_CORNERS[(index - side.quarter_turns) % 4]
 
 __all__ = [
     "UNKNOWN_POSITION",
