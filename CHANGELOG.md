@@ -48,6 +48,14 @@ produced them, because that is how the work was sequenced and how
   bubbles live. Approving re-reads the sheet exactly with those markers (no
   print re-registration on top), flags it manually aligned and records the
   approval in the audit log.
+- Resolve **Borderline...**: lists answers, Student ID and set-code
+  positions decided close to a threshold (adjustable margin, 0.03 fill
+  ratio by default) and sheets whose print offset was just below the
+  re-registration point (0.10-0.15 pitch by default). Finding queues
+  nothing; ticked items are added as *Borderline (requested)* /
+  *Borderline print offset (requested)* and resolved like any other
+  conflict, a corrected answer reaching export and marking. The audit log
+  records who added each one.
 
 ### Changed
 

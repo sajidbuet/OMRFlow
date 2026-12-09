@@ -178,6 +178,26 @@ What to expect:
 Full detail — every kind of conflict, what the defaults are and why, and what
 the audit record does and does not guarantee — is in `docs/conflict_review.md`.
 
+### Borderline readings (optional)
+
+**Borderline...** (beside the Batch filter) lists values the machine decided,
+but only just: an answer, Student ID or set-code position whose mark is only
+just above the fill threshold, whose next bubble was nearly dark enough to
+count too, which only just cleared the separation the template asks for, or a
+blank whose darkest bubble was close to counting. It also lists sheets whose
+printing was offset from its markers by almost enough (by default 0.10-0.15
+bubble pitch) to be re-registered automatically.
+
+Set the **margin** (how close counts, in fill ratio; 0.03 by default) and the
+print-offset range, choose what to look at, and press **Find**. Nothing is
+added to the queue by finding. Tick the items you want to check and press
+**Add to queue**: they appear as *Borderline (requested)* and are resolved
+like any other item — accept the machine value or correct it — and a
+corrected answer counts in the export and the marks. Each is recorded in the
+audit log as added by you. Positions already in the queue are not listed
+again. Re-reading a sheet withdraws its borderline items; find them again if
+they still need checking.
+
 ### Checking how a sheet was aligned
 
 On the **Original scan** tab, tick **Show markers** to see what the engine

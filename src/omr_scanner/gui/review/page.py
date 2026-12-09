@@ -112,6 +112,7 @@ from omr_scanner.gui.file_actions import copy_text, reveal_in_file_manager
 from omr_scanner.gui.icons import load_icon
 from omr_scanner.gui.pages.base_page import WorkflowPage
 from omr_scanner.gui.review import original_overlay
+from omr_scanner.gui.review.borderline_dialog import BorderlineDialog
 from omr_scanner.gui.review.history_dialog import HistoryDialog
 from omr_scanner.gui.review.lanes import (
     bounds_of,
@@ -172,6 +173,7 @@ from omr_scanner.services import (
     ReviewError,
     UndoTarget,
     accept_machine_value,
+    borderline,
     correct_value,
     count_conflicts_for_scan,
     defer,
@@ -688,6 +690,17 @@ class ResolvePage(WorkflowPage):
         batch_row.addWidget(self.source_filter, stretch=1)
         self.source_filter_label.setVisible(False)
         self.source_filter.setVisible(False)
+        # Optional checking (0.1.1-alpha.3): values decided close to a
+        # threshold are listed on request, never queued unless ticked.
+        self.borderline_button = QPushButton("Borderline...")
+        self.borderline_button.setObjectName("borderlineButton")
+        self.borderline_button.setToolTip(
+            "List answers, Student ID and set-code positions read close to a threshold, "
+            "and sheets whose printing was nearly far enough off its markers to be "
+            "re-registered; add the ones you want to check to this queue"
+        )
+        self.borderline_button.clicked.connect(self.show_borderline)
+        batch_row.addWidget(self.borderline_button)
         layout.addLayout(batch_row)
 
         self.search_box = QLineEdit()
@@ -2774,6 +2787,56 @@ class ResolvePage(WorkflowPage):
             return
         left, top, right, bottom = bounds_of(bubbles)
         self.zoom_view.focus_on(QRectF(left, top, right - left, bottom - top))
+
+    # ------------------------------------------------------------------
+    # Borderline readings (optional checking)
+    # ------------------------------------------------------------------
+    def show_borderline(self) -> int:
+        """Open the borderline list; return how many items were added to the queue."""
+        database = self.database
+        batch_id = self.state.batch_id
+        template = self.state.template
+        if database is None or batch_id is None or template is None:
+            QMessageBox.information(
+                self, "Borderline readings", "Open a scan session's queue first."
+            )
+            return 0
+        reviewer = self.state.reviewer
+        if not reviewer:
+            QMessageBox.information(
+                self,
+                "Borderline readings",
+                "Set the reviewer first (File > Set Reviewer): items you add are "
+                "recorded against your name.",
+            )
+            return 0
+        dialog = self._borderline_dialog(database, batch_id, template, reviewer)
+        dialog.exec()
+        if dialog.queued:
+            self.refresh_queue()
+            self.lifecycle_changed.emit(0)
+        return dialog.queued
+
+    def _borderline_dialog(
+        self,
+        database: ProjectDatabase,
+        batch_id: str,
+        template: OmrTemplate,
+        reviewer: str,
+    ) -> BorderlineDialog:
+        """Build the dialog. Separate so tests can drive it without ``exec``."""
+
+        def search(settings: borderline.BorderlineSettings) -> tuple[
+            borderline.BorderlineSheet, ...
+        ]:
+            return borderline.find_borderline(database, batch_id, template, settings)
+
+        def queue(
+            chosen: list[tuple[borderline.BorderlineSheet, borderline.BorderlineItem]],
+        ) -> int:
+            return borderline.queue_for_review(database, chosen, reviewer=reviewer)
+
+        return BorderlineDialog(search=search, queue=queue, parent=self)
 
     # ------------------------------------------------------------------
     # Manual alignment of a folded sheet
@@ -5783,6 +5846,10 @@ _ISSUE_WORDING: dict[ConflictType, str] = {
     ConflictType.SET_CODE_LOW_CONFIDENCE: "Below the template's confidence floor",
     ConflictType.SET_CODE_UNDEFINED: "Not one of this project's sets",
     ConflictType.MANUAL_OVERRIDE: "Confident reading overridden by an operator",
+    ConflictType.BORDERLINE: "Read, but close to a threshold; added for checking",
+    ConflictType.BORDERLINE_ALIGNMENT: (
+        "Printing almost far enough off its markers to re-register; added for checking"
+    ),
 }
 """What each conflict means, in a reviewer's words rather than the taxonomy's.
 

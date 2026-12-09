@@ -110,6 +110,25 @@ class ConflictType(StrEnum):
     the ordinary full set-code editor."""
 
     # -- operator-initiated ---------------------------------------------
+    BORDERLINE = "borderline"
+    """A value the machine decided, but close to a threshold, that an operator
+    asked to check (0.1.1-alpha.3).
+
+    **Not raised by recognition.** Resolve's *Borderline...* list finds
+    answers, Student ID and set-code positions whose reading sits within an
+    adjustable margin of the template's fill, blank or separation threshold;
+    only the ones an operator ticks become records of this type. From then on
+    it is an ordinary field conflict - open until accepted or corrected - so
+    an answer corrected here reaches the export and the marks. Re-reading the
+    sheet withdraws it, like any conflict the re-read no longer supports.
+    """
+
+    BORDERLINE_ALIGNMENT = "borderline_alignment"
+    """A sheet whose printing was offset from its markers by almost enough to
+    be re-registered (``0.10``-``0.15`` pitch by default), that an operator
+    asked to check. Sheet scope: accepted as read, or re-aligned by hand from
+    the Original-scan tab. See :attr:`BORDERLINE`."""
+
     MANUAL_OVERRIDE = "manual_override"
     """An operator overrode a position the machine read **confidently**.
 
@@ -278,6 +297,7 @@ _SHEET_TYPES = frozenset(
         ConflictType.SCAN_QUALITY,
         ConflictType.IMAGE_UNREADABLE,
         ConflictType.PROCESSING_ERROR,
+        ConflictType.BORDERLINE_ALIGNMENT,
     }
 )
 
@@ -331,6 +351,8 @@ _TYPE_LABELS: dict[ConflictType, str] = {
     ConflictType.SCAN_QUALITY: "Scan quality",
     ConflictType.IMAGE_UNREADABLE: "Image unreadable",
     ConflictType.PROCESSING_ERROR: "Processing error",
+    ConflictType.BORDERLINE: "Borderline (requested)",
+    ConflictType.BORDERLINE_ALIGNMENT: "Borderline print offset (requested)",
 }
 
 

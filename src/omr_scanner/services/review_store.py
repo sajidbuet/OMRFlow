@@ -787,7 +787,13 @@ def _withdraw_conflict(session: Session, row: ReviewConflict, moment: datetime) 
         conflict=row,
         action=ReviewAction.WITHDRAWN,
         previous_value=row.machine_value,
-        detail="Re-reading this sheet no longer produces this conflict.",
+        detail=(
+            "The sheet was re-read; add it again from Borderline... if it still "
+            "needs checking."
+            if row.conflict_type
+            in (ConflictType.BORDERLINE.value, ConflictType.BORDERLINE_ALIGNMENT.value)
+            else "Re-reading this sheet no longer produces this conflict."
+        ),
     )
     row.state = ConflictState.WITHDRAWN.value
     row.updated_at = moment
@@ -1670,6 +1676,88 @@ def _override_row(
     # Flushed to obtain `conflict_id` before the correction that references it.
     session.flush()
     return row
+
+
+def open_requested_conflict(
+    session: Session,
+    row: ReviewConflict | None,
+    *,
+    batch_id: str,
+    scan_id: int,
+    conflict_type: ConflictType,
+    zone_id: str,
+    group_key: int,
+    kind: FieldKind,
+    label: str,
+    question_number: int | None,
+    value: str,
+    status: str,
+    confidence: float,
+    top_fill: float,
+    margin: float,
+    detail: str,
+    reviewer: str,
+) -> ReviewConflict:
+    """Open a conflict an operator asked for (a borderline reading).
+
+    ``row`` is an earlier, withdrawn record with the same identity, opened
+    again rather than duplicated; ``None`` creates one. Either way the history
+    gains a ``DETECTED`` event naming ``reviewer``, whose detail says it was
+    requested - the machine measured the reading, a person chose to check it.
+    """
+    moment = _now()
+    observation = MachineObservation(
+        value=value,
+        status=status,
+        confidence=confidence,
+        top_fill=top_fill,
+        margin=margin,
+        detail=detail,
+    )
+    if row is None:
+        row = ReviewConflict(
+            batch_id=batch_id,
+            scan_id=scan_id,
+            conflict_type=conflict_type.value,
+            scope=conflict_type.scope.value,
+            severity=0,
+            state=ConflictState.OPEN.value,
+            zone_id=zone_id,
+            group_key=group_key,
+            field_kind=kind.value,
+            field_label=label,
+            question_number=question_number,
+            machine_value=value,
+            machine_status=status,
+            machine_confidence=confidence,
+            machine_top_fill=top_fill,
+            machine_margin=margin,
+            machine_candidates=_dump_candidates(()),
+            machine_detail=detail,
+            related_scan_ids="",
+            created_at=moment,
+            updated_at=moment,
+        )
+        session.add(row)
+        session.flush()
+    else:
+        _refresh_observation(session, row, observation, moment)
+        row.state = ConflictState.OPEN.value
+        row.updated_at = moment
+    _append_event(
+        session,
+        conflict=row,
+        action=ReviewAction.DETECTED,
+        reviewer=reviewer,
+        new_value=value,
+        detail=f"{REQUESTED_MARKER} {detail} Added for checking by {reviewer}.",
+    )
+    return row
+
+
+REQUESTED_MARKER = "[requested]"
+"""Marks the ``DETECTED`` event of a conflict an operator asked for, so an
+exported ledger row says by itself that recognition did not raise it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -3745,6 +3833,7 @@ def scan_source_path(database: ProjectDatabase, scan_id: int) -> str:
 
 __all__ = [
     "OVERRIDE_MARKER",
+    "REQUESTED_MARKER",
     "UNDO_SEARCH_LIMIT",
     "AuditRecord",
     "ConflictFilter",
@@ -3768,6 +3857,7 @@ __all__ = [
     "last_decision",
     "last_resolved_sheet",
     "list_conflicts",
+    "open_requested_conflict",
     "provenance_for",
     "provenance_for_scan",
     "recompute_state",
