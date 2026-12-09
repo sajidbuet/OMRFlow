@@ -12,6 +12,8 @@ produced them, because that is how the work was sequenced and how
 
 ## [Unreleased]
 
+## [0.1.1-alpha.3] - 2026-12-09
+
 ### Added
 
 - **File > Set Reviewer...** (Ctrl+Shift+R) and a reviewer indicator in the
