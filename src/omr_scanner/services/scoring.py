@@ -73,6 +73,7 @@ __all__ = [
     "ScoringInputs",
     "build_candidate_answers",
     "score_candidate",
+    "score_sheet",
     "unnameable_responses",
     "usable_set_code",
     "working_script",
@@ -419,7 +420,41 @@ def score_candidate(inputs: ScoringInputs) -> CandidateScore:
     if answers is None:
         _, block = working_script(entry)
         blocks.append(block or ScoringBlock(BlockReason.NO_RESULT_STORED))
-    else:
+    return _mark_answers(
+        entry.candidate_id, answers, inputs.key, inputs.policy, inputs.plan, blocks
+    )
+
+
+def score_sheet(
+    candidate_id: str,
+    answers: CandidateAnswers | None,
+    key: AnswerKey | None,
+    policy: ScoringPolicy,
+    plan: QuestionPlan,
+) -> CandidateScore:
+    """Mark one sheet on its own, with no candidate list.
+
+    For an examination that ignores its roster
+    (:mod:`omr_scanner.services.rosterless_results`): steps 3-6 of
+    :func:`score_candidate` exactly - the set, the key, the answers - without
+    the eligibility checks that only a reconciled candidate can pass.
+    """
+    blocks: list[ScoringBlock] = []
+    if answers is None:
+        blocks.append(ScoringBlock(BlockReason.NO_RESULT_STORED))
+    return _mark_answers(candidate_id, answers, key, policy, plan, blocks)
+
+
+def _mark_answers(
+    candidate_id: str,
+    answers: CandidateAnswers | None,
+    key: AnswerKey | None,
+    policy: ScoringPolicy,
+    plan: QuestionPlan,
+    blocks: list[ScoringBlock],
+) -> CandidateScore:
+    """Steps 3-6 of :func:`score_candidate`, adding to ``blocks``."""
+    if answers is not None:
         # 3. The set. Without one there is no key to mark against, and
         # falling back to another set's key would produce a plausible mark
         # against the wrong paper - the failure this check exists to prevent.
@@ -469,7 +504,6 @@ def score_candidate(inputs: ScoringInputs) -> CandidateScore:
     # 4. The key. Only worth reporting when a set is known: "no verified key
     # for Set _" would send an operator looking for a key when the real
     # problem is the sheet, and the set block above already says so.
-    key = inputs.key
     has_set = answers is not None and bool(answers.set_code)
     if key is None and (answers is None or has_set):
         blocks.append(
@@ -489,7 +523,7 @@ def score_candidate(inputs: ScoringInputs) -> CandidateScore:
                     ),
                 )
             )
-        elif inputs.plan.first_question != key.first_question:
+        elif plan.first_question != key.first_question:
             # The key's wrong-question numbers are *printed* question numbers.
             # A key written against a differently numbered paper lines its
             # answers up perfectly and withdraws the wrong questions, so this
@@ -501,7 +535,7 @@ def score_candidate(inputs: ScoringInputs) -> CandidateScore:
                     detail=(
                         f"the key numbers its questions from "
                         f"{key.first_question}, this paper from "
-                        f"{inputs.plan.first_question}. Save a new revision of "
+                        f"{plan.first_question}. Save a new revision of "
                         f"the key for set {key.set_code}."
                     ),
                 )
@@ -509,7 +543,7 @@ def score_candidate(inputs: ScoringInputs) -> CandidateScore:
 
     if blocks or answers is None or key is None:
         return CandidateScore(
-            candidate_id=entry.candidate_id,
+            candidate_id=candidate_id,
             status=ResultStatus.BLOCKED,
             set_code=answers.set_code if answers else "",
             answers=answers,
@@ -518,10 +552,10 @@ def score_candidate(inputs: ScoringInputs) -> CandidateScore:
         )
 
     breakdown = score_answers(
-        answers.answers, key, inputs.policy, first_question=inputs.plan.first_question
+        answers.answers, key, policy, first_question=plan.first_question
     )
     return CandidateScore(
-        candidate_id=entry.candidate_id,
+        candidate_id=candidate_id,
         status=ResultStatus.SCORED,
         set_code=answers.set_code,
         answers=answers,

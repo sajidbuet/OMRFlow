@@ -1,0 +1,171 @@
+"""Results with the candidate list ignored (roster mode ``none``).
+
+Every effective sheet is marked on its own and listed in a generated
+workbook per set - including unread and duplicate Roll Nos. - with no roster
+imported at all.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
+
+import openpyxl
+import pytest
+from tests.conftest import build_answer_sheet_template
+
+from omr_scanner.services import (
+    batch_store,
+    create_project,
+    reconciliation_store,
+    roster_mode,
+    rosterless_results,
+    scoring_store,
+)
+from omr_scanner.services.answer_key import plan_for, read_key
+from omr_scanner.services.recognition_models import (
+    AnswerView,
+    FieldView,
+    RecognitionOutcome,
+    RegistrationStatus,
+    ScanResult,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+OPERATOR = "Dr. Rahman"
+
+# (roll as read, set code, correct answers)
+SHEETS: tuple[tuple[str, str, int], ...] = (
+    ("1001", "A", 5),
+    ("1002", "A", 3),
+    ("1003", "A", 5),
+    ("1004", "B", 2),
+    ("1004", "B", 4),  # a duplicate Roll No.: both kept
+    ("10?5", "B", 1),  # an unread Roll No.: still marked
+    ("1006", "", 2),  # no set read: listed, not marked
+)
+
+
+def register(database, tmp_path: Path, numbers) -> str:
+    from omr_scanner.database.models import BatchScan, ScanBatch
+
+    numbers = list(numbers)
+    now = datetime.now(UTC)
+    batch_id = batch_store.new_batch_id()
+    with database.session() as session:
+        session.add(
+            ScanBatch(
+                batch_id=batch_id, created_at=now, updated_at=now,
+                source_folder=str(tmp_path), status="completed", total_scans=len(SHEETS),
+            )
+        )
+        session.flush()
+        for index, (roll, code, correct) in enumerate(SHEETS):
+            name = f"sheet_{index:03d}.png"
+            result = ScanResult(
+                source_path=tmp_path / name,
+                outcome=RecognitionOutcome.COMPLETE,
+                registration=RegistrationStatus.REGISTERED,
+                fields=(
+                    FieldView(
+                        zone_id="roll_number", label="Roll", field_type="numeric",
+                        value=roll, status="complete", needs_review=False, characters=(),
+                    ),
+                    FieldView(
+                        zone_id="set_code", label="Set", field_type="set_code",
+                        value=code, status="complete", needs_review=False, characters=(),
+                    ),
+                ),
+                answers=tuple(
+                    AnswerView(
+                        number=number, zone_id="q",
+                        value="A" if position < correct else "B",
+                        status="resolved", needs_review=False,
+                        top_fill=0.9, margin=0.4, confidence=0.9,
+                    )
+                    for position, number in enumerate(numbers)
+                ),
+                identifier_zone_id="roll_number", set_code_zone_id="set_code",
+            )
+            session.add(
+                BatchScan(
+                    batch_id=batch_id, batch_index=index, source_path=str(tmp_path / name),
+                    filename=name, status="completed", identifier_value=roll,
+                    set_code_value=code, result_json=json.dumps(result.to_dict()),
+                )
+            )
+    return batch_id
+
+
+@pytest.fixture
+def exam(workspace: Path, tmp_path: Path):
+    session = create_project(workspace, "Rosterless", exam_name="Quiz 1")
+    try:
+        template = build_answer_sheet_template()
+        plan = plan_for(template)
+        roster_mode.set_roster_mode(session.database, roster_mode.RosterMode.NONE, set_by=OPERATOR)
+        batch_id = register(session.database, tmp_path, plan.numbers)
+        for code in ("A", "B"):
+            key = scoring_store.save_key(
+                session.database, read_key("A" * plan.question_count, plan, code).to_key()
+            )
+            scoring_store.verify_key(session.database, key.key_id, verified_by=OPERATOR)
+        yield session, template, batch_id
+    finally:
+        if not session.is_closed:
+            session.close()
+
+
+def test_mode_is_stored_and_audited(exam) -> None:
+    session, _template, _batch = exam
+    assert roster_mode.roster_mode(session.database) is roster_mode.RosterMode.NONE
+    assert roster_mode.is_ignored(session.database)
+    assert not roster_mode.set_roster_mode(
+        session.database, roster_mode.RosterMode.NONE, set_by=OPERATOR
+    )
+
+
+def test_every_sheet_is_marked_without_a_roster(exam) -> None:
+    session, template, batch_id = exam
+    assert reconciliation_store.list_rosters(session.database) == ()
+    marked = rosterless_results.compute(session.database, batch_id, template)
+    assert len(marked.sheets) == len(SHEETS)
+    assert marked.set_codes() == ("A", "B", rosterless_results.UNKNOWN_SET_CODE)
+    by_set = {code: marked.of_set(code) for code in marked.set_codes()}
+    assert [item.roll for item in by_set["A"]] == ["1001", "1002", "1003"]
+    assert all(item.score is not None for item in by_set["A"])
+    rolls_b = [item.roll for item in by_set["B"]]
+    assert rolls_b[:2] == ["1004", "1004"]
+    assert rolls_b[2].startswith(rosterless_results.UNREAD_ROLL_PREFIX)
+    assert all(item.score is not None for item in by_set["B"])
+    assert "Duplicate Roll No." in by_set["B"][0].remarks
+    assert "not read" in by_set["B"][2].remarks
+    (unknown,) = by_set[rosterless_results.UNKNOWN_SET_CODE]
+    assert unknown.score is None and unknown.reason
+
+
+def test_workbooks_list_every_sheet_with_rank_formulas(exam, tmp_path: Path) -> None:
+    session, template, batch_id = exam
+    outcomes = rosterless_results.generate(
+        session.database, batch_id, template, project_name="Rosterless",
+        exam_name="Quiz 1", output_dir=tmp_path / "exports", computed_by=OPERATOR,
+    )
+    assert [item.set_code for item in outcomes] == ["A", "B", "Unknown"]
+    assert all(item.ok for item in outcomes)
+    workbook = openpyxl.load_workbook(outcomes[1].output_path)
+    try:
+        sheet = workbook[rosterless_results.RESULT_SHEET_NAME]
+        assert [cell.value for cell in sheet[4]][:6] == list(rosterless_results.HEADERS)
+        rolls = [sheet.cell(row=row, column=2).value for row in range(5, 8)]
+        assert rolls[:2] == ["1004", "1004"]
+        assert str(sheet.cell(row=5, column=4).value).startswith("=IF(")
+        assert "meritwise" in workbook.sheetnames
+        assert "Answer Key" in workbook.sheetnames
+        merit = workbook["meritwise"]
+        marks = [merit.cell(row=row, column=3).value for row in range(5, 8)]
+        assert marks == sorted(marks, reverse=True)
+    finally:
+        workbook.close()

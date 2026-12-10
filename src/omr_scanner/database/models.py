@@ -120,6 +120,10 @@ class SettingKey:
     DUPLICATE_ID_GROUPING = "duplicate_id_grouping"
     """How duplicate Student IDs are grouped: ``identifier`` (default) or
     ``set_and_identifier`` - an examination-office decision (0.1.1 phase 4)."""
+    ROSTER_MODE = "roster_mode"
+    """How the examination uses a candidate list: ``per_set`` (default),
+    ``common`` (one list for every set) or ``none`` (ignored: a result for
+    every scanned sheet)."""
     SCAN_SESSION_BACKFILL = "scan_session_backfill"
     """JSON upgrade report written by the scan-session backfill: when it ran,
     the sessions it created and every ambiguous relationship it left alone."""
