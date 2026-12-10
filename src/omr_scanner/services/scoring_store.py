@@ -854,6 +854,14 @@ def scoring_rosters(database: ProjectDatabase) -> tuple[int, ...]:
     verified key for the set read from their own script, so a set's candidates
     never meet another set's key through this.
     """
+    from omr_scanner.services.roster_mode import RosterMode, roster_mode
+
+    mode = roster_mode(database)
+    if mode is RosterMode.NONE:
+        return ()
+    if mode is RosterMode.COMMON:
+        common = reconciliation_store.active_roster(database, None)
+        return (common.roster_id,) if common is not None else ()
     found: list[int] = []
     for exam_set in project_sets.list_sets(database):
         roster = reconciliation_store.active_roster(database, exam_set.set_id)

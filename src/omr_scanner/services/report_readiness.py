@@ -44,6 +44,7 @@ def evaluate(
     has_verified_key: bool,
     unattached_rescans: Sequence[str] = (),
     unattached_deferred: Sequence[str] = (),
+    all_sets: bool = False,
 ) -> ReadinessReport:
     """Build the full readiness report for one set.
 
@@ -64,6 +65,10 @@ def evaluate(
             the report cannot place, and must not quietly omit.
         unattached_deferred: Likewise for sheets deferred on the Attendance
             stage that are filed under no candidate.
+        all_sets: Check the combined result of a common candidate list: the
+            template lists every set's candidates, each marked against their
+            own set's key, so no candidate is "on the wrong set" and the key
+            check is each candidate's own (a missing key leaves them unscored).
 
     Returns:
         Every issue found. Blocking issues (the default) prevent **Final
@@ -83,7 +88,7 @@ def evaluate(
         )
         return ReadinessReport(set_code=set_code, issues=tuple(issues))
 
-    if not has_verified_key:
+    if not has_verified_key and not all_sets:
         issues.append(
             ReadinessIssue(
                 ReadinessIssueKind.NO_VERIFIED_KEY,
@@ -103,6 +108,7 @@ def evaluate(
             template_rolls=template_rolls,
             results_by_candidate=results_by_candidate,
             set_code=set_code,
+            all_sets=all_sets,
         )
     )
     issues.extend(_stale_result_issues(roster, results_by_candidate))
@@ -171,6 +177,7 @@ def _cross_reference_issues(
     template_rolls: set[str],
     results_by_candidate: Mapping[str, StoredResult],
     set_code: str,
+    all_sets: bool = False,
 ) -> list[ReadinessIssue]:
     """Every disagreement between the template, reconciliation and scoring."""
     issues: list[ReadinessIssue] = []
@@ -263,7 +270,11 @@ def _cross_reference_issues(
                         roll=row.roll,
                     )
                 )
-            elif result.set_code and not same_set(result.set_code, set_code):
+            elif (
+                not all_sets
+                and result.set_code
+                and not same_set(result.set_code, set_code)
+            ):
                 issues.append(
                     ReadinessIssue(
                         ReadinessIssueKind.SET_MISMATCH,
@@ -278,12 +289,19 @@ def _cross_reference_issues(
             continue
         if entry.effective_attendance is AttendanceState.PRESENT:
             result = results_by_candidate.get(entry.candidate_id)
-            if result is not None and same_set(result.set_code, set_code):
+            if result is not None and (all_sets or same_set(result.set_code, set_code)):
                 issues.append(
                     ReadinessIssue(
                         ReadinessIssueKind.CANDIDATE_MISSING_FROM_TEMPLATE,
-                        f"Roll {entry.candidate_id} was scored against Set "
-                        f"{set_code} but is missing from that set's template.",
+                        (
+                            f"Roll {entry.candidate_id} was scored but is missing "
+                            "from the common candidate list's template."
+                        )
+                        if all_sets
+                        else (
+                            f"Roll {entry.candidate_id} was scored against Set "
+                            f"{set_code} but is missing from that set's template."
+                        ),
                         roll=entry.candidate_id,
                     )
                 )

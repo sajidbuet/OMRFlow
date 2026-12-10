@@ -169,3 +169,101 @@ def test_workbooks_list_every_sheet_with_rank_formulas(exam, tmp_path: Path) -> 
         assert marks == sorted(marks, reverse=True)
     finally:
         workbook.close()
+
+
+# ----------------------------------------------------------------------
+# A common candidate list for every set
+# ----------------------------------------------------------------------
+COMMON_ROLLS = ("1001", "1002", "1003", "1004", "1006", "1099")
+"""1099 is absent; 1004 has two scripts (a duplicate to settle); 10?5 is unread."""
+
+
+def write_common_list(path: Path) -> Path:
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Attendance"
+    sheet.cell(row=1, column=1, value="Common attendance")
+    for column, text in enumerate(("Sl.No.", "Roll No.", "Name", "Total", "Merit"), start=1):
+        sheet.cell(row=3, column=column, value=text)
+    for offset, roll in enumerate(COMMON_ROLLS):
+        row = 4 + offset
+        sheet.cell(row=row, column=1, value=offset + 1)
+        sheet.cell(row=row, column=2, value=roll)
+        sheet.cell(row=row, column=3, value=f"CANDIDATE {roll}")
+        if roll == "1099":
+            sheet.cell(row=row, column=4, value="ABSENT")
+    workbook.save(path)
+    workbook.close()
+    return path
+
+
+@pytest.fixture
+def common_exam(workspace: Path, tmp_path: Path):
+    from omr_scanner.services import candidate_import, project_sets, set_attendance
+
+    session = create_project(workspace, "Common", exam_name="Quiz 2")
+    try:
+        template = build_answer_sheet_template()
+        plan = plan_for(template)
+        for code in ("A", "B"):
+            project_sets.add_set(session.database, code, f"Set {code}")
+        roster_mode.set_roster_mode(
+            session.database, roster_mode.RosterMode.COMMON, set_by=OPERATOR
+        )
+        path = write_common_list(tmp_path / "common.xlsx")
+        assignment = set_attendance.assign_common_attendance(
+            session.database, path, candidate_import.read_roster(path), imported_by=OPERATOR
+        )
+        batch_id = register(session.database, tmp_path, plan.numbers)
+        for code in ("A", "B"):
+            key = scoring_store.save_key(
+                session.database, read_key("A" * plan.question_count, plan, code).to_key()
+            )
+            scoring_store.verify_key(session.database, key.key_id, verified_by=OPERATOR)
+        reconciliation_store.reconcile_batch(session.database, assignment.roster_id, batch_id)
+        scoring_store.score_batch(
+            session.database, assignment.roster_id, batch_id, template, computed_by=OPERATOR
+        )
+        yield session, template, batch_id, assignment
+    finally:
+        if not session.is_closed:
+            session.close()
+
+
+def test_common_list_is_the_only_scoring_roster(common_exam) -> None:
+    session, _template, _batch, assignment = common_exam
+    assert assignment.template_adopted, assignment.template_blocker
+    assert scoring_store.scoring_rosters(session.database) == (assignment.roster_id,)
+
+
+def test_combined_result_lists_every_set_with_its_own_mark(common_exam, tmp_path: Path) -> None:
+    from omr_scanner.reporting.excel import write_set_column  # noqa: F401 - API exists
+    from omr_scanner.services import report_store
+
+    session, template, batch_id, assignment = common_exam
+    outcome = report_store.generate_xlsx(
+        session.database, assignment.roster_id, batch_id, template,
+        roster_mode.COMMON_SET_CODE, project_name="Common",
+        output_dir=tmp_path / "exports", computed_by=OPERATOR, final=False,
+    )
+    assert outcome.ok, outcome.warnings
+    assert not any("scored against Set" in text for text in outcome.warnings)
+    workbook = openpyxl.load_workbook(outcome.output_path)
+    try:
+        sheet = workbook["Attendance"]
+        headers = [cell.value for cell in sheet[3]]
+        assert headers[5] == "Set"
+        rows = {
+            sheet.cell(row=row, column=2).value: (
+                sheet.cell(row=row, column=4).value, sheet.cell(row=row, column=6).value
+            )
+            for row in range(4, 4 + len(COMMON_ROLLS))
+        }
+        assert rows["1001"][1] == "A" and isinstance(rows["1001"][0], (int, float))
+        assert rows["1002"][1] == "A"
+        assert rows["1099"] == ("ABSENT", None)
+        assert "Answer Key - Set A" in workbook.sheetnames
+        assert "Answer Key - Set B" in workbook.sheetnames
+        assert "Question Stats - Set A" in workbook.sheetnames
+    finally:
+        workbook.close()

@@ -249,6 +249,20 @@ def _adopt_as_result_template(
     *,
     updated_by: str,
 ) -> tuple[bool, str]:
+    """Adopt the workbook as ``exam_set``'s result template (see :func:`_adopt_workbook`)."""
+    return _adopt_workbook(
+        database, exam_set.code, exam_set.set_id, source_path, updated_by=updated_by
+    )
+
+
+def _adopt_workbook(
+    database: ProjectDatabase,
+    code: str,
+    set_id: str | None,
+    source_path: Path,
+    *,
+    updated_by: str,
+) -> tuple[bool, str]:
     """Try to make the attendance workbook this set's result template.
 
     Returns:
@@ -274,17 +288,53 @@ def _adopt_as_result_template(
     try:
         report_store.associate_template(
             database,
-            exam_set.code,
+            code,
             source_path,
             mapping,
             sheet_name=preview.sheet,
             updated_by=updated_by,
-            set_id=exam_set.set_id,
+            set_id=set_id,
             source_kind=SOURCE_KIND_ATTENDANCE,
         )
     except OMRScannerError as exc:
         return False, exc.user_message
     return True, ""
+
+
+def assign_common_attendance(
+    database: ProjectDatabase,
+    source_path: Path,
+    validation: RosterValidation,
+    *,
+    imported_by: str,
+) -> AttendanceAssignment:
+    """Import one candidate list for **every** set (roster mode ``common``).
+
+    The list becomes the project's active *unscoped* roster - reconciled
+    against every sheet of the session whatever its set - and, when it is a
+    workbook with a marks column, the template of the combined result
+    (report code :data:`~omr_scanner.services.roster_mode.COMMON_SET_CODE`).
+    """
+    from omr_scanner.services.roster_mode import COMMON_SET_CODE, COMMON_SET_LABEL
+
+    roster_id = reconciliation_store.import_roster(
+        database, validation, imported_by=imported_by, activate=True,
+        set_id=None, source_path=source_path,
+    )
+    adopted, blocker = _adopt_workbook(
+        database, COMMON_SET_CODE, None, source_path, updated_by=imported_by
+    )
+    if not adopted:
+        report_store.release_attendance_template_for_code(database, COMMON_SET_CODE)
+    _LOGGER.info(
+        "Common attendance assigned: candidates=%d template_adopted=%s",
+        len(validation.candidates), adopted,
+    )
+    return AttendanceAssignment(
+        set_id="", set_code=COMMON_SET_LABEL, roster_id=roster_id,
+        candidate_count=len(validation.candidates), source_name=source_path.name,
+        template_adopted=adopted, template_blocker=blocker,
+    )
 
 
 def set_attendance_status(

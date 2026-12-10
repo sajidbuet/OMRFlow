@@ -489,7 +489,9 @@ def _may_belong(identity: set_identity.SetIdentity, code: str, set_code: str) ->
     Its own set, an unknown set, or a set that names no defined set (or two
     colliding ones) - the last two could be anybody's.
     """
-    if not code:
+    from omr_scanner.services.roster_mode import COMMON_SET_CODE
+
+    if not code or set_code == COMMON_SET_CODE:
         return True
     if set_identity.same_set(code, set_code):
         return True

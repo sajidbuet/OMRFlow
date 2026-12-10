@@ -74,6 +74,7 @@ from omr_scanner.services.report_template import (
     TemplateRoster,
     read_template,
 )
+from omr_scanner.services.roster_mode import COMMON_SET_CODE
 from omr_scanner.services.set_identity import (
     SetCodeMap,
     distinct_codes,
@@ -341,6 +342,20 @@ def release_attendance_template(database: ProjectDatabase, set_id: str) -> bool:
             return False
         session.delete(row)
     _LOGGER.info("Superseded attendance template released for set %s", set_id)
+    return True
+
+
+def release_attendance_template_for_code(database: ProjectDatabase, set_code: str) -> bool:
+    """:func:`release_attendance_template` for a report code with no defined set.
+
+    Used for the combined result of a common candidate list
+    (:data:`~omr_scanner.services.roster_mode.COMMON_SET_CODE`).
+    """
+    with database.session() as session:
+        row = _association_row(session, set_code)
+        if row is None or row.source_kind != "attendance":
+            return False
+        session.delete(row)
     return True
 
 
@@ -972,6 +987,47 @@ def _statistics_data(
     )
 
 
+def _add_combined_set_sheets(
+    database: ProjectDatabase,
+    output_path: Path,
+    roster: TemplateRoster,
+    decisions: Mapping[str, rx.CandidateReportRow],
+    inputs: SetGenerationInputs,
+    set_by_roll: Mapping[str, str],
+) -> None:
+    """One answer-key sheet and one statistics pair per set of a combined result.
+
+    Question statistics are per set because each set's paper has its own key:
+    question 5 of Set A and question 5 of Set B are different questions.
+    """
+    from dataclasses import replace as _replace
+
+    from omr_scanner.reporting import statistics_sheets
+
+    keys = scoring_store.verified_keys(database)
+    read_as = {item.set_code for item in inputs.results_by_candidate.values() if item.set_code}
+    for code in distinct_codes(sorted(read_as | set(set_by_roll.values()))):
+        stored = keys.get(code)
+        if stored is not None:
+            rx.add_answer_key_sheet(
+                output_path, set_code=code, key=stored.key, key_id=stored.key_id,
+                sheet_name=f"Answer Key - Set {code}"[:31],
+            )
+        mine = {
+            roll: item for roll, item in decisions.items()
+            if same_set(set_by_roll.get(roll, ""), code)
+        }
+        if not mine:
+            continue
+        per_set = _replace(inputs, verified_key=stored)
+        statistics_sheets.add_statistics_sheets(
+            output_path,
+            _statistics_data(database, roster, mine, per_set, code, _maximum_score(per_set)),
+            question_sheet_name=f"Question Stats - Set {code}"[:31],
+            distribution_sheet_name=f"Mark Dist - Set {code}"[:31],
+        )
+
+
 def _maximum_score(inputs: SetGenerationInputs) -> Fraction | None:
     """The best score a candidate could obtain on this set's paper."""
     if inputs.verified_key is None:
@@ -1028,7 +1084,7 @@ def check_readiness(
         results_by_candidate=inputs.results_by_candidate,
         has_verified_key=inputs.verified_key is not None,
         unattached_rescans=inputs.unattached_rescans,
-        unattached_deferred=inputs.unattached_deferred,
+        unattached_deferred=inputs.unattached_deferred,    all_sets=set_code == COMMON_SET_CODE,
     )
     report = with_session_issues(report, database, batch_id, final=for_final_export)
     return block_stale_results_for_final_export(report) if for_final_export else report
@@ -1388,6 +1444,11 @@ def generate_xlsx(
     except (ReportStoreError, ReportTemplateError) as exc:
         return _record_failure(database, set_code, "xlsx", exc, moment)
 
+    from omr_scanner.services.roster_mode import COMMON_SET_LABEL
+
+    # The combined result of a common candidate list: one workbook, every
+    # set's candidates, each marked against their own set's key.
+    combined = set_code == COMMON_SET_CODE
     inputs = gather_set_inputs(database, roster_id, batch_id, template, set_code)
     readiness = evaluate_readiness_report(
         set_code=set_code,
@@ -1397,6 +1458,7 @@ def generate_xlsx(
         has_verified_key=inputs.verified_key is not None,
         unattached_rescans=inputs.unattached_rescans,
         unattached_deferred=inputs.unattached_deferred,
+        all_sets=combined,
     )
     readiness = with_session_issues(readiness, database, batch_id, final=final)
     scope = session_scope(database, batch_id)
@@ -1470,6 +1532,16 @@ def generate_xlsx(
             f"Roll {roll} could not be resolved to a decision and was left unchanged."
             for roll in rollwise_result.unresolved_rows
         )
+        set_by_roll: dict[str, str] = {}
+        if combined:
+            set_by_roll = {
+                roll: result.set_code
+                for roll, result in inputs.results_by_candidate.items()
+                if result.set_code
+                and roll in decisions
+                and not decisions[roll].is_absent
+            }
+            rx.write_set_column(output_path, roster, set_by_roll)
 
         scored_marks = [
             item.final_score
@@ -1498,7 +1570,9 @@ def generate_xlsx(
         present_count = sum(1 for item in decisions.values() if not item.is_absent)
         absent_count = sum(1 for item in decisions.values() if item.is_absent)
         summary = rx.SummaryData(
-            project_name=project_name, set_code=set_code, registered=len(roster.rows),
+            project_name=project_name,
+            set_code=COMMON_SET_LABEL if combined else set_code,
+            registered=len(roster.rows),
             present=present_count, absent=absent_count, scored=len(scored_marks),
             unresolved=len(rollwise_result.unresolved_rows), maximum_score=maximum,
             highest_score=max(scored_marks) if scored_marks else None,
@@ -1513,18 +1587,20 @@ def generate_xlsx(
         )
         rx.add_summary_sheet(output_path, summary)
 
-        if inputs.verified_key is not None:
-            rx.add_answer_key_sheet(
-                output_path, set_code=set_code, key=inputs.verified_key.key,
-                key_id=inputs.verified_key.key_id,
-            )
-
         from omr_scanner.reporting import statistics_sheets
 
-        statistics_sheets.add_statistics_sheets(
-            output_path,
-            _statistics_data(database, roster, decisions, inputs, set_code, maximum),
-        )
+        if combined:
+            _add_combined_set_sheets(database, output_path, roster, decisions, inputs, set_by_roll)
+        else:
+            if inputs.verified_key is not None:
+                rx.add_answer_key_sheet(
+                    output_path, set_code=set_code, key=inputs.verified_key.key,
+                    key_id=inputs.verified_key.key_id,
+                )
+            statistics_sheets.add_statistics_sheets(
+                output_path,
+                _statistics_data(database, roster, decisions, inputs, set_code, maximum),
+            )
 
         log_entries = _processing_log_entries(
             set_code=set_code, association=association, summary=summary,

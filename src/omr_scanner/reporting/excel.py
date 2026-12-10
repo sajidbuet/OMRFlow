@@ -300,6 +300,51 @@ def populate_rollwise(
     )
 
 
+SET_COLUMN_HEADER = "Set"
+
+
+def write_set_column(
+    output_path: Path,
+    roster: TemplateRoster,
+    set_by_roll: Mapping[str, str],
+    *,
+    header: str = SET_COLUMN_HEADER,
+) -> int:
+    """Write each candidate's set into a ``Set`` column of the Rollwise sheet.
+
+    For the combined result of a common candidate list. The template's own
+    ``Set`` column is used when its header row has one; otherwise the column
+    after the last header cell is added. A roll with no set (absent, or not
+    scored) is left blank. Returns the 1-based column written.
+    """
+    workbook = _open_for_writing(output_path)
+    try:
+        sheet = workbook[roster.sheet]
+        header_row = roster.header_row_number
+        column = 0
+        last = 0
+        for cell in sheet[header_row]:
+            text = str(cell.value).strip() if cell.value is not None else ""
+            if text:
+                last = max(last, cell.column)
+                if text.casefold() in {"set", "set code", "set no.", "set no"}:
+                    column = cell.column
+        if not column:
+            column = last + 1
+            source = sheet.cell(row=header_row, column=last) if last else None
+            target = sheet.cell(row=header_row, column=column, value=safe_cell_text(header))
+            if source is not None and source.has_style:
+                target._style = source._style
+        for row in roster.rows:
+            code = set_by_roll.get(row.roll, "")
+            cell = sheet.cell(row=row.sheet_row_number, column=column)
+            cell.value = safe_cell_text(code) if code else None
+        workbook.save(output_path)
+    finally:
+        workbook.close()
+    return column
+
+
 # ----------------------------------------------------------------------
 # Meritwise
 #
@@ -691,8 +736,11 @@ def add_answer_key_sheet(
     set_code: str,
     key: AnswerKey,
     key_id: int,
+    sheet_name: str = ANSWER_KEY_SHEET_NAME,
 ) -> None:
     """Add an ``Answer Key`` sheet for **exactly this set's** stored key.
+
+    ``sheet_name`` lets a combined (all-sets) result carry one key sheet per set.
 
     The key handed in must already be the exact revision this set's result
     was scored under - this function writes whatever it is given and does
@@ -703,9 +751,9 @@ def add_answer_key_sheet(
     """
     workbook = _open_for_writing(output_path)
     try:
-        if ANSWER_KEY_SHEET_NAME in workbook.sheetnames:
-            del workbook[ANSWER_KEY_SHEET_NAME]
-        sheet = workbook.create_sheet(ANSWER_KEY_SHEET_NAME)
+        if sheet_name in workbook.sheetnames:
+            del workbook[sheet_name]
+        sheet = workbook.create_sheet(sheet_name)
         sheet.cell(
             row=1, column=1, value=f"Set {set_code} - Answer Key"
         ).font = _bold_font(size=12)

@@ -126,8 +126,17 @@ def _number(value: Fraction) -> float | int:
     return int(value) if value.denominator == 1 else float(value)
 
 
-def add_statistics_sheets(output_path: Path, data: StatisticsData) -> None:
-    """Add (or replace) the Question Statistics and Mark Distribution sheets."""
+def add_statistics_sheets(
+    output_path: Path,
+    data: StatisticsData,
+    *,
+    question_sheet_name: str = QUESTION_STATISTICS_SHEET_NAME,
+    distribution_sheet_name: str = MARK_DISTRIBUTION_SHEET_NAME,
+) -> None:
+    """Add (or replace) the Question Statistics and Mark Distribution sheets.
+
+    The names can be given so a combined (all-sets) result carries one pair per set.
+    """
     from omr_scanner.reporting.excel import (
         _bold_font,
         _open_for_writing,
@@ -136,14 +145,14 @@ def add_statistics_sheets(output_path: Path, data: StatisticsData) -> None:
 
     workbook = _open_for_writing(output_path)
     try:
-        for name in (QUESTION_STATISTICS_SHEET_NAME, MARK_DISTRIBUTION_SHEET_NAME):
+        for name in (question_sheet_name, distribution_sheet_name):
             if name in workbook.sheetnames:
                 del workbook[name]
         final_range = _write_question_statistics(
-            workbook.create_sheet(QUESTION_STATISTICS_SHEET_NAME), data, _bold_font
+            workbook.create_sheet(question_sheet_name), data, _bold_font
         )
         _write_mark_distribution(
-            workbook.create_sheet(MARK_DISTRIBUTION_SHEET_NAME), data, final_range, _bold_font
+            workbook.create_sheet(distribution_sheet_name), data, final_range, _bold_font
         )
         force_recalculation_on_load(workbook)
         workbook.save(output_path)
@@ -215,7 +224,7 @@ def _write_question_statistics(sheet: Any, data: StatisticsData, bold: Any) -> s
     sheet.freeze_panes = sheet.cell(row=_MATRIX_FIRST_ROW, column=_FIRST_QUESTION_COLUMN)
 
     letter = get_column_letter(final_column)
-    title = QUESTION_STATISTICS_SHEET_NAME.replace("'", "''")
+    title = str(sheet.title).replace("'", "''")
     return f"'{title}'!${letter}${_MATRIX_FIRST_ROW}:${letter}${last_row}"
 
 
