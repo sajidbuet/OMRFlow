@@ -12,6 +12,27 @@ produced them, because that is how the work was sequenced and how
 
 ## [Unreleased]
 
+### Added
+
+- **Candidate list** setting in *File > Project Configuration*, stored per
+  project and recorded in the audit log:
+  - *One candidate list per set* - unchanged default.
+  - *One common candidate list for all sets* - the Attendance stage takes a
+    single list, reconciled against every scanned sheet whatever its set.
+    Reports has one row, *ALL-SETS*: one combined result built from that
+    workbook, each candidate marked against their own set's key, a **Set**
+    column, absentees marked ABSENT and merit ranked across all sets. It
+    carries one answer-key sheet and one pair of statistics sheets per set.
+  - *Ignore the candidate list* - no attendance or reconciliation. Reports
+    has one row, *ALL-SHEETS*, which generates an OMRFlow-built workbook per
+    set (Rollwise, meritwise, Summary, Answer Key, statistics, Processing
+    Log) listing **every** effective scanned sheet. Unread Roll Nos. are
+    listed as `UNREAD-<sheet id>` and duplicate Roll Nos. keep a row each,
+    both explained in Remarks. A sheet with no set, no verified key or
+    answers still under review is listed without a mark, with the reason.
+    Sheets with no set read go into a separate *SetUnknown* workbook. XLSX
+    only: PDF needs a result template.
+
 ## [0.1.1-alpha.3] - 2026-12-09
 
 ### Added

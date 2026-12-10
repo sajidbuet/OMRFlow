@@ -28,6 +28,22 @@ absent alike - which is also why §8 of the phase brief makes the template
 authoritative for order, Roll No., name and existing absentee markers, and
 Phase 7/8 authoritative for *whether* a candidate sat and *what* they scored.
 
+### 1a. Candidate-list modes
+
+*File > Project Configuration > Candidate list* changes where a result's
+roster comes from. Changing it keeps every imported list.
+
+| Mode | Attendance stage | Reports stage |
+|---|---|---|
+| One per set (default) | One workbook per set | One result per set, as described here |
+| One common list for all sets | One list (the project's unscoped roster), reconciled against every sheet | One row, `ALL-SETS`: a combined result copied from the common workbook. Each candidate's mark comes from their own set's key. A **Set** column is used if the template has one, otherwise added after the last header. Merit is ranked across all sets. There is an `Answer Key - Set X` sheet and a `Question Stats` / `Mark Dist` pair per set. Readiness does not raise *scored against another set* |
+| Ignore the candidate list | Import and Reconcile are disabled | One row, `ALL-SHEETS`: `services/rosterless_results.py` marks every effective sheet with its own set's verified key and writes a workbook per set with Sl.No., Roll No., Marks, Merit (`RANK.EQ`), Remarks and Scan File, plus meritwise, Summary, Answer Key, statistics and a Processing Log. An unread Roll No. becomes `UNREAD-<sheet id>`, and duplicates keep a row each. A sheet with no set, no key or unresolved answers is listed without a mark, with the reason. XLSX only |
+
+With a common list, the same Roll No. on two sheets is a duplicate script
+whatever the sets, because a candidate sits one paper. Settle it on the
+Attendance stage as usual. With the list ignored, nothing is reconciled: the
+Results stage says so, and the Reports stage is where marks are produced.
+
 ## 2. The canonical answer string is unrelated
 
 Nothing here reinterprets a scan or an answer key. A generated report shows
