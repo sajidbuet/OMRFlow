@@ -61,6 +61,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 _LOGGER = logging.getLogger(__name__)
 
+REPORT_CODE = "ALL-SHEETS"
+"""The Reports stage's row (and job) code for this kind of result."""
 UNREAD_ROLL_PREFIX = "UNREAD-"
 UNKNOWN_SET_CODE = "Unknown"
 RESULT_SHEET_NAME = "Rollwise"
@@ -489,6 +491,7 @@ def _record(
 
 __all__ = [
     "HEADERS",
+    "REPORT_CODE",
     "UNKNOWN_SET_CODE",
     "UNREAD_ROLL_PREFIX",
     "RosterlessResults",

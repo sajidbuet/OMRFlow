@@ -1,0 +1,116 @@
+"""The candidate-list modes in the GUI: one per set, common, or ignored."""
+# ruff: noqa: F811 - pytest fixtures imported from test_reports_page
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import openpyxl
+import pytest
+from tests.gui.test_reports_page import (  # noqa: F401 - fixtures
+    OPERATOR,
+    associate,
+    plan,
+    prepared,
+    reports_page,
+    result_template_path,
+    template,
+)
+
+from omr_scanner.gui.project_config_dialog import ProjectConfigDialog
+from omr_scanner.services import roster_mode, rosterless_results
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from pathlib import Path
+
+    from omr_scanner.gui.reports.page import ReportsPage
+    from omr_scanner.services import ProjectSession
+
+pytestmark = pytest.mark.gui
+
+
+def test_the_mode_is_chosen_in_project_configuration(
+    qtbot, project_session: ProjectSession
+) -> None:
+    dialog = ProjectConfigDialog(project_session, operator=OPERATOR)
+    qtbot.addWidget(dialog)
+    combo = dialog.roster_mode_combo
+    assert combo.currentData() == roster_mode.RosterMode.PER_SET.value
+    combo.setCurrentIndex(combo.findData(roster_mode.RosterMode.COMMON.value))
+    assert roster_mode.is_common(project_session.database)
+
+    reopened = ProjectConfigDialog(project_session, operator=OPERATOR)
+    qtbot.addWidget(reopened)
+    assert reopened.roster_mode_combo.currentData() == roster_mode.RosterMode.COMMON.value
+
+
+def test_ignored_list_gives_one_row_that_generates_every_sheet(
+    qtbot, project_session: ProjectSession, reports_page: ReportsPage
+) -> None:
+    roster_mode.set_roster_mode(
+        project_session.database, roster_mode.RosterMode.NONE, set_by=OPERATOR
+    )
+    reports_page.refresh_table()
+    (row,) = reports_page.state.sets
+    assert row.rosterless and row.set_code == rosterless_results.REPORT_CODE
+    reports_page.set_table.selectRow(0)
+    assert reports_page.generate_xlsx_button.isEnabled()
+    assert not reports_page.generate_pdf_button.isEnabled()
+
+    with qtbot.waitSignal(reports_page.reports_generated, timeout=15_000):
+        assert reports_page.generate_selected_xlsx()
+    (path,) = reports_page._output_dir().glob("*.xlsx")
+    workbook = openpyxl.load_workbook(path)
+    try:
+        sheet = workbook[rosterless_results.RESULT_SHEET_NAME]
+        assert {sheet.cell(row=5, column=2).value, sheet.cell(row=6, column=2).value} == {
+            "10001", "10002",
+        }
+    finally:
+        workbook.close()
+
+
+def test_results_stage_points_to_reports_when_the_list_is_ignored(
+    qtbot, project_session: ProjectSession, template, prepared
+) -> None:
+    from omr_scanner.gui.pages.catalog import WORKFLOW_PAGES
+    from omr_scanner.gui.results.page import ROSTER_IGNORED_TEXT, ResultsPage
+
+    roster_mode.set_roster_mode(
+        project_session.database, roster_mode.RosterMode.NONE, set_by=OPERATOR
+    )
+    spec = next(item for item in WORKFLOW_PAGES if item.key == "results")
+    page = ResultsPage(spec)
+    qtbot.addWidget(page)
+    page.on_project_changed(project_session)
+    assert page.preflight() == (ROSTER_IGNORED_TEXT,)
+
+
+def test_common_list_gives_one_combined_row(
+    qtbot,
+    project_session: ProjectSession,
+    reports_page: ReportsPage,
+    result_template_path: Path,
+) -> None:
+    roster_mode.set_roster_mode(
+        project_session.database, roster_mode.RosterMode.COMMON, set_by=OPERATOR
+    )
+    reports_page.refresh_table()
+    (row,) = reports_page.state.sets
+    assert row.set_code == roster_mode.COMMON_SET_CODE
+    reports_page.set_table.selectRow(0)
+    associate(reports_page, roster_mode.COMMON_SET_CODE, result_template_path)
+    assert reports_page.selected_overview().can_generate
+
+    with qtbot.waitSignal(reports_page.reports_generated, timeout=15_000):
+        assert reports_page.generate_selected_xlsx()
+    (path,) = reports_page._output_dir().glob("*.xlsx")
+    assert roster_mode.COMMON_SET_CODE in path.name
+    workbook = openpyxl.load_workbook(path)
+    try:
+        sheet = workbook.worksheets[0]
+        cells = [cell.value for row in sheet.iter_rows() for cell in row]
+        assert "Set" in cells
+        assert "Answer Key - Set A" in workbook.sheetnames
+    finally:
+        workbook.close()

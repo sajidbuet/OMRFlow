@@ -84,6 +84,7 @@ class ReportGenerationWorker(QThread):
         project_name: str,
         output_dir: Path,
         pdf_exporter: PdfExporter,
+        exam_name: str = "",
         computed_by: str = "",
         final: bool = True,
         acknowledge_incomplete: bool = False,
@@ -97,6 +98,7 @@ class ReportGenerationWorker(QThread):
         self._template = template
         self._jobs = jobs
         self._project_name = project_name
+        self._exam_name = exam_name
         self._output_dir = output_dir
         self._pdf_exporter = pdf_exporter
         self._computed_by = computed_by
@@ -157,7 +159,24 @@ class ReportGenerationWorker(QThread):
         Returns ``None`` only when a legacy job has no roster to run against,
         which the page already prevents by disabling the action.
         """
-        from omr_scanner.services import report_store
+        from omr_scanner.services import report_store, rosterless_results
+
+        if job.set_code == rosterless_results.REPORT_CODE and not job.set_id:
+            if job.kind != "xlsx":
+                return (
+                    report_store.GenerationOutcome(
+                        report_id=0, set_code=job.set_code, report_type=job.kind,
+                        status="blocked",
+                        warnings=("PDF export needs a result template; generate the XLSX.",),
+                    ),
+                )
+            return rosterless_results.generate(
+                self._database, self._batch_id, self._template,
+                project_name=self._project_name, exam_name=self._exam_name,
+                output_dir=self._output_dir, computed_by=self._computed_by,
+                output_label=self._output_label,
+                should_cancel=lambda: self._cancelled,
+            )
 
         if job.kind == "xlsx" and job.set_id:
             return (

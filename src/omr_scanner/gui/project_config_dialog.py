@@ -57,6 +57,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -76,7 +77,13 @@ from PySide6.QtWidgets import (
 from omr_scanner.domain.exam_sets import ExamSet
 from omr_scanner.errors import OMRScannerError
 from omr_scanner.gui.ui_scale import resize_scaled
-from omr_scanner.services import project_sets, review_store, set_identity, update_exam_name
+from omr_scanner.services import (
+    project_sets,
+    review_store,
+    roster_mode,
+    set_identity,
+    update_exam_name,
+)
 from omr_scanner.services.conflict_policy import DuplicateGrouping
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -271,6 +278,27 @@ class ProjectConfigDialog(QDialog):
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         form.addRow("Project folder:", project_name_label)
+
+        # How the examination uses its candidate list: one per set (the
+        # default), one common list for every set, or none at all.
+        self.roster_mode_combo = QComboBox()
+        self.roster_mode_combo.setObjectName("rosterModeCombo")
+        for mode in roster_mode.RosterMode:
+            self.roster_mode_combo.addItem(mode.label, mode.value)
+        self.roster_mode_combo.setToolTip(
+            "One per set: each set has its own attendance workbook and result.\n"
+            "Common: one candidate list for all sets; one combined result with a "
+            "Set column and merit across all sets.\n"
+            "Ignore: no attendance or reconciliation; the Reports stage prepares a "
+            "result for every scanned sheet, one workbook per set.\n"
+            "Changing it keeps every imported list; it is recorded in the audit log."
+        )
+        current = roster_mode.roster_mode(self._session.database)
+        self.roster_mode_combo.setCurrentIndex(
+            self.roster_mode_combo.findData(current.value)
+        )
+        self.roster_mode_combo.currentIndexChanged.connect(self._on_roster_mode_changed)
+        form.addRow("Candidate list:", self.roster_mode_combo)
         layout.addLayout(form)
 
         row = QHBoxLayout()
@@ -384,6 +412,31 @@ class ProjectConfigDialog(QDialog):
         self.duplicate_by_set_checkbox.toggled.connect(self.set_duplicate_grouping_by_set)
         layout.addWidget(self.duplicate_by_set_checkbox)
         return box
+
+    def _on_roster_mode_changed(self, index: int) -> None:
+        self.set_roster_mode(roster_mode.RosterMode(self.roster_mode_combo.itemData(index)))
+
+    def set_roster_mode(self, mode: roster_mode.RosterMode) -> bool:
+        """Store how the examination uses its candidate list. Writes immediately."""
+        try:
+            roster_mode.set_roster_mode(self._session.database, mode, set_by=self._operator)
+        except OMRScannerError as exc:
+            previous = roster_mode.roster_mode(self._session.database)
+            self.roster_mode_combo.blockSignals(True)
+            self.roster_mode_combo.setCurrentIndex(
+                self.roster_mode_combo.findData(previous.value)
+            )
+            self.roster_mode_combo.blockSignals(False)
+            QMessageBox.warning(
+                self, "Candidate list setting not changed", exc.user_message or str(exc)
+            )
+            return False
+        index = self.roster_mode_combo.findData(mode.value)
+        if self.roster_mode_combo.currentIndex() != index:
+            self.roster_mode_combo.blockSignals(True)
+            self.roster_mode_combo.setCurrentIndex(index)
+            self.roster_mode_combo.blockSignals(False)
+        return True
 
     def set_duplicate_grouping_by_set(self, by_set: bool) -> bool:
         """Store the duplicate-ID grouping choice. No dialog unless no operator is named."""
@@ -751,6 +804,7 @@ class ProjectConfigDialog(QDialog):
             self.move_down_button,
             self.suggest_button,
             self.duplicate_by_set_checkbox,
+            self.roster_mode_combo,
         ):
             button.setEnabled(False)
 

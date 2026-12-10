@@ -71,6 +71,7 @@ from omr_scanner.services import (
     project_sets,
     report_store,
     result_analytics,
+    roster_mode,
     scan_lifecycle,
     scan_sessions,
     scoring,
@@ -124,6 +125,11 @@ _FILTERS: tuple[tuple[str, tuple[ResultStatus, ...], bool], ...] = (
     ("Cannot be scored", (ResultStatus.BLOCKED,), False),
 )
 
+
+ROSTER_IGNORED_TEXT = (
+    "This examination ignores the candidate list (File > Project Configuration). "
+    "Results for every scanned sheet are prepared on the Reports stage."
+)
 
 @dataclass
 class ResultsPageState:
@@ -513,6 +519,8 @@ class ResultsPage(WorkflowPage):
         database = self.database
         if database is not None:
             self.state.roster_ids = scoring_store.scoring_rosters(database)
+        if database is not None and roster_mode.is_ignored(database):
+            return (ROSTER_IGNORED_TEXT,)
         if database is None or not self.state.roster_ids:
             return ("No project or candidate list is open.",)
         if self.state.batch_id is None:
@@ -636,8 +644,12 @@ class ResultsPage(WorkflowPage):
             QMessageBox.information(
                 self,
                 "Not ready to score",
-                "Scoring needs an open project with a candidate list, a "
-                "processed batch and the template it was read with.",
+                ROSTER_IGNORED_TEXT
+                if database is not None and roster_mode.is_ignored(database)
+                else (
+                    "Scoring needs an open project with a candidate list, a "
+                    "processed batch and the template it was read with."
+                ),
             )
             return False
         if candidates is None:

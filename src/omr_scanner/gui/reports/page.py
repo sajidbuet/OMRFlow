@@ -59,6 +59,8 @@ from omr_scanner.gui.ui_scale import scale_layout
 from omr_scanner.services import (
     reconciliation_store,
     report_store,
+    roster_mode,
+    rosterless_results,
     scan_sessions,
     session_finish,
     session_scope,
@@ -116,6 +118,9 @@ class SetRow:
     candidate_count: int = 0
     blocker: str = ""
     overview: SetOverview | None = None
+    rosterless: bool = False
+    """The one row of an examination that ignores its candidate list: a
+    generated result for every scanned sheet, needing no template."""
 
     @property
     def is_defined(self) -> bool:
@@ -150,6 +155,8 @@ class SetRow:
     @property
     def can_generate(self) -> bool:
         """Whether this set has everything a result needs."""
+        if self.rosterless:
+            return True
         if not self.is_defined:
             return self.template is not None
         return not self.blocker and self.template is not None
@@ -163,6 +170,8 @@ class SetRow:
         "Template required" in the abstract, it has no attendance file yet,
         and saying so is what §15 asks for.
         """
+        if self.rosterless:
+            return "Ready"
         if self.is_defined and self.blocker:
             return (
                 NO_ATTENDANCE_STATUS
@@ -479,7 +488,25 @@ class ReportsPage(WorkflowPage):
         self._refresh_exam_heading()
 
     def _build_rows(self, database: ProjectDatabase) -> list[SetRow]:
-        """Assemble one row per defined set, then per uncovered legacy code."""
+        """Assemble one row per defined set, then per uncovered legacy code.
+
+        An examination with a common candidate list has one row (the combined
+        result); one that ignores its list has one row (every scanned sheet).
+        """
+        mode = roster_mode.roster_mode(database)
+        if mode is roster_mode.RosterMode.NONE:
+            return [
+                SetRow(
+                    set_id="", set_code=rosterless_results.REPORT_CODE,
+                    description=(
+                        "Candidate list ignored - a result for every scanned sheet, "
+                        "one workbook per set"
+                    ),
+                    rosterless=True,
+                )
+            ]
+        if mode is roster_mode.RosterMode.COMMON:
+            return [self._common_row(database)]
         overviews: dict[str, SetOverview] = {}
         scope_id = self._scope_id()
         if self.state.roster_id is not None and scope_id is not None:
@@ -514,6 +541,52 @@ class ReportsPage(WorkflowPage):
                 continue
             rows.append(SetRow(set_id="", set_code=code, overview=overview))
         return rows
+
+    def _common_row(self, database: ProjectDatabase) -> SetRow:
+        """The combined result's row: every set, read against the common list."""
+        scope_id = self._scope_id()
+        parts: tuple[SetOverview, ...] = ()
+        if self.state.roster_id is not None and scope_id is not None:
+            parts = session_scope.overview(database, self.state.roster_id, scope_id)
+        scripted = [item for item in parts if item.script_count]
+        template = report_store.get_template_association(
+            database, roster_mode.COMMON_SET_CODE
+        )
+        overview = report_store.SetOverview(
+            set_code=roster_mode.COMMON_SET_CODE,
+            script_count=sum(item.script_count for item in parts),
+            scored_count=sum(item.scored_count for item in parts),
+            blocked_count=sum(item.blocked_count for item in parts),
+            has_verified_key=bool(scripted) and all(item.has_verified_key for item in scripted),
+            policy_revision=parts[0].policy_revision if parts else 0,
+            template=template,
+        )
+        roster = (
+            reconciliation_store.active_roster(database, None)
+            if self.state.roster_id is not None
+            else None
+        )
+        blocker = ""
+        if roster is None:
+            blocker = (
+                "No common candidate list has been imported. Choose it on the "
+                "Attendance stage."
+            )
+        elif template is None:
+            blocker = (
+                "The common candidate list has no result template (a CSV has no "
+                "layout, and a workbook needs a marks column). Choose one with "
+                "Select Template."
+            )
+        return SetRow(
+            set_id="", set_code=roster_mode.COMMON_SET_CODE,
+            description="All sets - one common candidate list, one combined result",
+            attendance_file=roster.source_name if roster is not None else "",
+            template_file=template.template_path if template is not None else "",
+            candidate_count=roster.candidate_count if roster is not None else 0,
+            blocker=blocker,
+            overview=overview,
+        )
 
     def _overview_for_defined_set(
         self, database: ProjectDatabase, status: set_attendance.SetAttendanceStatus
@@ -803,7 +876,7 @@ class ReportsPage(WorkflowPage):
         database = self.database
         if row is None or database is None or self.state.batch_id is None:
             return None
-        if self.state.template is None:
+        if self.state.template is None or row.rosterless:
             return None
 
         roster_id = self.state.roster_id
@@ -1123,7 +1196,9 @@ class ReportsPage(WorkflowPage):
         # A run needs the project's unscoped roster only if it contains a
         # legacy job; a run made entirely of defined sets resolves each set's
         # roster for itself.
-        if self.state.roster_id is None and any(not job.set_id for job in jobs):
+        if self.state.roster_id is None and any(
+            not job.set_id and job.set_code != rosterless_results.REPORT_CODE for job in jobs
+        ):
             return False
         from omr_scanner.reporting.pdf import detect_exporter
 
@@ -1142,6 +1217,7 @@ class ReportsPage(WorkflowPage):
         worker = ReportGenerationWorker(
             database, self.state.roster_id, self.state.batch_id, self.state.template, jobs,
             project_name=self.state.project_name,
+            exam_name=self.state.exam_name,
             output_dir=output_dir or self._output_dir(),
             pdf_exporter=detect_exporter(), computed_by=self.state.reviewer, final=final,
             acknowledge_incomplete=acknowledge_incomplete, output_label=output_label,
@@ -1466,19 +1542,23 @@ class ReportsPage(WorkflowPage):
         # A defined set needs no project-wide roster; a legacy row does,
         # because the unscoped roster is the only one it has.
         has_roster = self.state.roster_id is not None
+        rosterless = row is not None and row.rosterless
         ready = base and (
-            has_roster if row is None or not row.is_defined else True
+            has_roster if row is None or not (row.is_defined or rosterless) else True
         )
         selected = row is not None
-        self.select_template_button.setEnabled(base and selected)
-        self.validate_button.setEnabled(ready and selected)
+        self.select_template_button.setEnabled(base and selected and not rosterless)
+        self.validate_button.setEnabled(ready and selected and not rosterless)
         self.layout_button.setEnabled(database is not None)
         self.preview_button.setEnabled(ready and selected)
         self.generate_xlsx_button.setEnabled(ready and selected)
-        self.generate_pdf_button.setEnabled(ready and selected)
+        self.generate_pdf_button.setEnabled(ready and selected and not rosterless)
         self.generate_all_button.setEnabled(
             base and bool(self.state.sets)
-            and (has_roster or all(item.is_defined for item in self.state.sets))
+            and (
+                has_roster
+                or all(item.is_defined or item.rosterless for item in self.state.sets)
+            )
         )
 
     def shutdown(self) -> None:

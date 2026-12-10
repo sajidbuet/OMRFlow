@@ -135,6 +135,7 @@ from omr_scanner.services import (
     reconciliation_store,
     report_store,
     resolve_active_template,
+    roster_mode,
     scan_lifecycle,
     scan_sessions,
     session_population,
@@ -215,6 +216,19 @@ NO_SETS_TEXT = (
     "No sets are defined for this project yet. Attendance below applies to the "
     "whole project. To give each post or paper its own attendance file, define "
     "the sets in File > Project Configuration..."
+)
+
+COMMON_LIST_TEXT = (
+    "This examination uses <b>one common candidate list for all sets</b>. The "
+    "list below is reconciled against every scanned sheet whatever its set, and "
+    "the result is one combined workbook. Change this in File > Project "
+    "Configuration..."
+)
+
+ROSTER_IGNORED_TEXT = (
+    "This examination <b>ignores the candidate list</b>: no attendance is "
+    "reconciled, and the Reports stage prepares a result for every scanned "
+    "sheet. Change this in File > Project Configuration..."
 )
 
 NO_ATTENDANCE_CELL = "None assigned"
@@ -1240,8 +1254,17 @@ class AttendancePage(WorkflowPage):
         """
         database = self.database
         wanted = self.state.selected_set_id
+        self._roster_mode = (
+            roster_mode.roster_mode(database)
+            if database is not None
+            else roster_mode.RosterMode.PER_SET
+        )
+        # A common list, or no list at all, is the project's one unscoped
+        # list: the per-set table does not apply.
         self.state.sets = (
-            set_attendance.attendance_overview(database) if database is not None else ()
+            set_attendance.attendance_overview(database)
+            if database is not None and self._roster_mode is roster_mode.RosterMode.PER_SET
+            else ()
         )
         self._rebuild_set_table()
 
@@ -1262,6 +1285,13 @@ class AttendancePage(WorkflowPage):
         session = self.state.session
         self.exam_label.setText(
             f"Exam: <b>{html.escape(session.exam_name)}</b>" if session is not None else ""
+        )
+        mode = getattr(self, "_roster_mode", roster_mode.RosterMode.PER_SET)
+        self.no_sets_label.setText(
+            {
+                roster_mode.RosterMode.COMMON: COMMON_LIST_TEXT,
+                roster_mode.RosterMode.NONE: ROSTER_IGNORED_TEXT,
+            }.get(mode, NO_SETS_TEXT)
         )
         self.no_sets_label.setVisible(session is not None and not self.state.has_sets)
         self.set_table.setVisible(self.state.has_sets)
@@ -1387,7 +1417,7 @@ class AttendancePage(WorkflowPage):
             database = self.database
             self.state.roster = (
                 reconciliation_store.active_roster(database, None)
-                if database is not None
+                if database is not None and not self._roster_ignored()
                 else None
             )
         self._refresh_roster_label()
@@ -1624,8 +1654,23 @@ class AttendancePage(WorkflowPage):
         if database is None:
             return False
         exam_set = self.selected_set()
+        if self._roster_ignored():
+            return False
         try:
-            if exam_set is not None and source_path is not None:
+            if (
+                exam_set is None
+                and source_path is not None
+                and roster_mode.is_common(database)
+            ):
+                assignment = set_attendance.assign_common_attendance(
+                    database,
+                    source_path,
+                    validation,  # type: ignore[arg-type]
+                    imported_by=self.state.operator,
+                )
+                roster_id = assignment.roster_id
+                blocker = assignment.template_blocker
+            elif exam_set is not None and source_path is not None:
                 assignment = set_attendance.assign_attendance_workbook(
                     database,
                     exam_set.set_id,
@@ -1685,7 +1730,7 @@ class AttendancePage(WorkflowPage):
         """Match the current batch against the active roster, off the GUI thread."""
         database = self.database
         roster = self.state.roster
-        if database is None or roster is None:
+        if database is None or roster is None or self._roster_ignored():
             return False
         if self.state.batch_id is None:
             self.state.batch_id = self._latest_batch()
@@ -3223,6 +3268,13 @@ class AttendancePage(WorkflowPage):
         )
         self.operator_label.setStyleSheet(f"color: {Color.DESTRUCTIVE};")
 
+    def _roster_ignored(self) -> bool:
+        """Whether this examination ignores its candidate list (roster mode ``none``)."""
+        return (
+            self.database is not None
+            and getattr(self, "_roster_mode", None) is roster_mode.RosterMode.NONE
+        )
+
     def _update_enabled(self) -> None:
         """Enable only what the current state allows."""
         session = self.state.session
@@ -3236,10 +3288,16 @@ class AttendancePage(WorkflowPage):
             # A sheet row, not an entry: only the sheet's own actions apply.
             has_scripts = False
 
-        can_choose = writable and (not self.state.has_sets or self.selected_set() is not None)
+        can_choose = (
+            writable
+            and not self._roster_ignored()
+            and (not self.state.has_sets or self.selected_set() is not None)
+        )
         self.import_button.setEnabled(can_choose)
         self.assign_existing_button.setEnabled(can_choose)
-        self.reconcile_button.setEnabled(has_project and has_roster)
+        self.reconcile_button.setEnabled(
+            has_project and has_roster and not self._roster_ignored()
+        )
         self.assign_button.setEnabled(has_scripts)
         self.assign_edit.setEnabled(has_scripts)
         self.exclude_button.setEnabled(has_scripts and writable)
