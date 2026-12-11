@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import html
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -158,7 +159,7 @@ from omr_scanner.services.reconciliation_leads import (
 from omr_scanner.services.set_identity import same_set
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from omr_scanner.domain.exam_sets import ExamSet
     from omr_scanner.domain.reconciliation import ScriptView
@@ -273,6 +274,12 @@ UNRECOGNISED: tuple[ReconciliationStatus, ...] = (
 ALL_CANDIDATES = "All candidates"
 EXCEPTIONS_ONLY = "Exceptions only"
 REJECTED_SHEETS = "Rejected / excluded sheets"
+RESIZE_PRECISION_ROWS = 200
+"""Rows sampled when sizing columns to their contents (Qt's default is 1000)."""
+
+SEARCH_DELAY_MS = 300
+"""How long typing in the search box must pause before the table is searched."""
+
 CHANGED_BY_OPERATOR = "Changed by operator"
 EXPELLED_STATUS = "✖ Expelled"
 """Rows with a script whose Student ID or set an operator corrected, or that
@@ -760,7 +767,14 @@ class AttendancePage(WorkflowPage):
         self.search_box.setObjectName("reconciliationSearchBox")
         self.search_box.setPlaceholderText("Search ID, name or recognised ID  (Ctrl+F)")
         self.search_box.setClearButtonEnabled(True)
-        self.search_box.textChanged.connect(self.refresh_table)
+        # Searched once typing pauses, not on every keystroke: a search that
+        # matches thousands of candidates re-reads and refills the table.
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(SEARCH_DELAY_MS)
+        self._search_timer.timeout.connect(self.refresh_table)
+        self.search_box.textChanged.connect(lambda _text: self._search_timer.start())
+        self.search_box.returnPressed.connect(self._search_now)
         filters.addWidget(self.search_box, stretch=3)
         layout.addLayout(filters)
 
@@ -2181,6 +2195,11 @@ class AttendancePage(WorkflowPage):
         )
         self._refresh_summary()
 
+    def _search_now(self) -> None:
+        """Enter in the search box: search at once."""
+        self._search_timer.stop()
+        self.refresh_table()
+
     def _changed_by_operator(
         self, entries: list[ReconciliationEntry]
     ) -> list[ReconciliationEntry]:
@@ -2284,6 +2303,18 @@ class AttendancePage(WorkflowPage):
     def _rebuild_disposition_table(self) -> None:
         """Fill the table with rejected / excluded or deferred sheets."""
         self._sort_rows(self.state.dispositions, self._disposition_values)
+        with self._bulk_fill():
+            self._fill_disposition_rows()
+        kind = self._disposition_view()
+        noun = "deferred" if kind is LifecycleState.DEFERRED else "rejected / excluded"
+        self.table_count_label.setText(
+            f"{len(self.state.dispositions)} {noun} sheet(s) shown · nothing here "
+            "counts towards any result; Restore returns a sheet to active review"
+            if self.state.dispositions
+            else f"No {noun} sheets in this set."
+        )
+
+    def _fill_disposition_rows(self) -> None:
         self.table.blockSignals(True)
         self.table.clearSelection()
         self.table.setCurrentCell(-1, -1)
@@ -2305,14 +2336,6 @@ class AttendancePage(WorkflowPage):
                     item.setToolTip(value)
                 self.table.setItem(row, column, item)
         self.table.blockSignals(False)
-        kind = self._disposition_view()
-        noun = "deferred" if kind is LifecycleState.DEFERRED else "rejected / excluded"
-        self.table_count_label.setText(
-            f"{len(self.state.dispositions)} {noun} sheet(s) shown · nothing here "
-            "counts towards any result; Restore returns a sheet to active review"
-            if self.state.dispositions
-            else f"No {noun} sheets in this set."
-        )
 
     def _restore_disposition(self, scan_key: str | None, fallback_row: int) -> None:
         """Re-select a sheet row by scan id, else by position."""
@@ -2374,9 +2397,40 @@ class AttendancePage(WorkflowPage):
             entry.resolution.label if entry.status.is_exception else "",
         )
 
+    @contextmanager
+    def _bulk_fill(self) -> Iterator[None]:
+        """Fill the table without re-measuring every column on every cell.
+
+        With *Resize to contents* on, each ``setItem`` re-measured its whole
+        column, so filling thousands of rows took minutes - the page froze on
+        a search matching most of a large cohort. Columns are sized once, at
+        the end, from what is visible.
+        """
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.table.setUpdatesEnabled(False)
+        try:
+            yield
+        finally:
+            self.table.setUpdatesEnabled(True)
+            header.setResizeContentsPrecision(RESIZE_PRECISION_ROWS)
+            self.table.resizeColumnsToContents()
+            header.setSectionResizeMode(ISSUE_COLUMN, QHeaderView.ResizeMode.Stretch)
+
     def _rebuild_table(self) -> None:
         """Fill the table from :attr:`AttendancePageState.entries`."""
         self._sort_rows(self.state.entries, self._entry_values)
+        with self._bulk_fill():
+            self._fill_entry_rows()
+        outstanding = sum(
+            1
+            for entry in self.state.entries
+            if entry.needs_attention
+            and not (self._is_expelled(entry) and entry.script_count == 0)
+        )
+        self.table_count_label.setText(self._empty_or_count(outstanding))
+
+    def _fill_entry_rows(self) -> None:
         self.table.blockSignals(True)
         self.table.clearSelection()
         self.table.setCurrentCell(-1, -1)
@@ -2395,13 +2449,6 @@ class AttendancePage(WorkflowPage):
                     item.setToolTip(value)
                 self.table.setItem(row, column, item)
         self.table.blockSignals(False)
-        outstanding = sum(
-            1
-            for entry in self.state.entries
-            if entry.needs_attention
-            and not (self._is_expelled(entry) and entry.script_count == 0)
-        )
-        self.table_count_label.setText(self._empty_or_count(outstanding))
 
     def _empty_or_count(self, outstanding: int) -> str:
         """The line under the table: a count, or why there is nothing in it."""

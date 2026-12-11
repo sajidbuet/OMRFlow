@@ -588,14 +588,17 @@ class TestFindingThings:
     def test_search_finds_a_recognised_id(self, qtbot, page: AttendancePage, confirmed):
         page.status_filter.setCurrentIndex(0)
         page.search_box.setText("170504")
+        page.refresh_table()
         assert [entry.candidate_id for entry in page.state.entries] == ["170504"]
         select(page, "170504")
         inspect(qtbot, page)
         correct_id(qtbot, page, "170503")
         # What the machine read still finds the script, under its new owner.
         page.search_box.setText("")
+        page.refresh_table()
         page.status_filter.setCurrentIndex(0)
         page.search_box.setText("170504")
+        page.refresh_table()
         found = {entry.candidate_id for entry in page.state.entries}
         assert found == {"170503", "170504"}
 

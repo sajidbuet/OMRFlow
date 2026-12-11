@@ -289,11 +289,13 @@ class TestReconciliationTable:
     def test_searching_by_candidate_id(self, imported: AttendancePage):
         imported.status_filter.setCurrentIndex(0)
         imported.search_box.setText("100004")
+        imported.refresh_table()
         assert [e.candidate_id for e in imported.state.entries] == ["100004"]
 
     def test_searching_by_name(self, imported: AttendancePage):
         imported.status_filter.setCurrentIndex(0)
         imported.search_box.setText("CANDIDATE D")
+        imported.refresh_table()
         assert [e.candidate_id for e in imported.state.entries] == ["100004"]
 
     def test_the_row_count_reports_outstanding_work(self, imported: AttendancePage):
@@ -1465,3 +1467,15 @@ class TestExportView:
         with written.open(encoding="utf-8-sig", newline="") as stream:
             rows = list(csv.reader(stream))
         assert len(rows) - 1 == imported.table.rowCount()
+
+
+class TestSearchIsDebounced:
+    def test_typing_waits_for_a_pause(self, qtbot, imported: AttendancePage):
+        imported.status_filter.setCurrentIndex(0)
+        before = len(imported.state.entries)
+        imported.search_box.setText("100004")
+        assert len(imported.state.entries) == before  # not yet
+        qtbot.waitUntil(
+            lambda: [e.candidate_id for e in imported.state.entries] == ["100004"],
+            timeout=3000,
+        )
