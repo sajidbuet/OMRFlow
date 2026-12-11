@@ -130,6 +130,7 @@ from omr_scanner.gui.theme import (
     UiScale,
 )
 from omr_scanner.gui.ui_scale import current_scale, scale_layout, set_scaled_stylesheet
+from omr_scanner.gui.widgets import CollapsibleSection
 from omr_scanner.services import (
     load_template,
     reconciliation_store,
@@ -848,7 +849,16 @@ class AttendancePage(WorkflowPage):
         layout.addWidget(self.scripts_list)
         layout.addWidget(self._build_disposition_box())
 
-        self.leads_heading = _section_heading("Where to look")
+        # Folded by default: the scan and its Student ID box are what the
+        # operator needs first; the suggestions are there when wanted.
+        leads_box = QWidget()
+        leads_layout = QVBoxLayout(leads_box)
+        leads_layout.setContentsMargins(0, 0, 0, 0)
+        scale_layout(leads_layout, spacing=Spacing.XS)
+        self.leads_heading = CollapsibleSection(
+            "Where to look", leads_box, expanded=False
+        )
+        self.leads_heading.setObjectName("investigationLeadsSection")
         layout.addWidget(self.leads_heading)
         self.leads_list = QListWidget()
         self.leads_list.setObjectName("investigationLeadsList")
@@ -858,19 +868,19 @@ class AttendancePage(WorkflowPage):
         )
         self.leads_list.currentRowChanged.connect(lambda _row: self._update_enabled())
         self.leads_list.itemActivated.connect(lambda _item: self.follow_selected_lead())
-        layout.addWidget(self.leads_list)
+        leads_layout.addWidget(self.leads_list)
         lead_actions = QHBoxLayout()
         self.lead_button = QPushButton("Inspect Script")
         self.lead_button.setObjectName("followLeadButton")
         self.lead_button.clicked.connect(self.follow_selected_lead)
         lead_actions.addWidget(self.lead_button)
         lead_actions.addStretch(1)
-        layout.addLayout(lead_actions)
+        leads_layout.addLayout(lead_actions)
         self.leads_empty_label = QLabel("")
         self.leads_empty_label.setObjectName("investigationLeadsEmptyLabel")
         self.leads_empty_label.setWordWrap(True)
         self.leads_empty_label.setStyleSheet(f"color: {Color.TEXT_TERTIARY};")
-        layout.addWidget(self.leads_empty_label)
+        leads_layout.addWidget(self.leads_empty_label)
 
         self.inspector_heading = _section_heading("Scan")
         layout.addWidget(self.inspector_heading)
@@ -2703,10 +2713,15 @@ class AttendancePage(WorkflowPage):
                 else "No candidate expected present without a script has a "
                 "similar ID."
             )
-        self.leads_heading.setText(
-            "WHERE TO LOOK"
+        self.leads_heading.set_title(
+            "Where to look"
             if entry is None or entry.status in _LOOK_FOR_SCRIPT
-            else "WHO ELSE MIGHT HAVE WRITTEN THIS ID"
+            else "Who else might have written this ID"
+        )
+        self.leads_heading.set_summary(
+            f"{len(leads)} suggestion(s) - expand to see them"
+            if leads
+            else "No suggestions"
         )
 
     def _refresh_history(self, entry: ReconciliationEntry) -> None:

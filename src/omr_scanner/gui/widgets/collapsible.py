@@ -194,6 +194,12 @@ class CollapsibleSection(QWidget):
         """
         self.header.setChecked(expanded)
 
+    def set_title(self, title: str) -> None:
+        """Rename the section, keeping its folded state."""
+        self._title = title
+        self.header.setText(title)
+        self.header.setAccessibleName(title)
+
     def set_summary(self, text: str) -> None:
         """Describe the current settings, for when the section is folded.
 
