@@ -271,6 +271,8 @@ class StatusFooter(QWidget):
         )
         self.project_separator = self._small_label(SEPARATOR, "appFooterSeparator")
         self.project_label = self._eliding_label("appFooterProject")
+        # As wide as the title needs and no wider, so the message follows it.
+        self.project_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         # Transient messages ("Project opened", "Interface zoom: 120%") - the
         # one status line carries them, so there is no second bar below.
         self.message_separator = self._small_label(SEPARATOR, "appFooterSeparator")
@@ -499,9 +501,9 @@ class StatusFooter(QWidget):
         # Left: the build and the open project, always, in that order.
         self._primary.addWidget(self.version_label)
         self._primary.addWidget(self.project_separator)
-        self._primary.addWidget(self.project_label, 1)
+        self._primary.addWidget(self.project_label)
         self._primary.addWidget(self.message_separator)
-        self._primary.addWidget(self.message_label, 3)
+        self._primary.addWidget(self.message_label, 1)
 
         # Right: credit, then licence, then status - the brief's own order.
         if tier in (FooterTier.FULL, FooterTier.NO_LICENCE):
@@ -525,6 +527,7 @@ class StatusFooter(QWidget):
             self._secondary.addStretch(1)
             self._secondary.addWidget(self.credit_label)
 
+        self.updateGeometry()
         for widget, visible in (
             (self.licence_separator, tier is FooterTier.FULL),
             (self.licence_label, tier in (FooterTier.FULL, FooterTier.STACKED)),
@@ -534,7 +537,10 @@ class StatusFooter(QWidget):
 
     def sizeHint(self) -> QSize:
         """Room for everything on one row."""
-        return QSize(self._width_for(FooterTier.FULL), self._scale.px(Footer.HEIGHT))
+        return QSize(
+            self._width_for(FooterTier.FULL),
+            max(self._scale.px(Footer.HEIGHT), self.minimumSizeHint().height()),
+        )
 
     def minimumSizeHint(self) -> QSize:
         """Only the version, the project and the status are mandatory.
@@ -544,7 +550,9 @@ class StatusFooter(QWidget):
         """
         rows = 2 if self._tier is FooterTier.STACKED else 1
         row_height = max(
-            self.version_label.sizeHint().height(), self._scale.px(Footer.STATUS_DOT_SIZE)
+            self.version_label.sizeHint().height(),
+            self._scale.px(Footer.STATUS_DOT_SIZE),
+            *(widget.sizeHint().height() for widget in self._trailing),
         )
         return QSize(
             self._width_for(FooterTier.STACKED),
