@@ -11,9 +11,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QMessageBox, QSplitter
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QImage, QWheelEvent
+from PySide6.QtWidgets import QApplication, QMessageBox, QSplitter
 from tests.gui import test_scoring_pages as scoring_pages
 
 from omr_scanner.domain.scoring import QuestionOutcome
@@ -208,6 +208,18 @@ def shown(qtbot, scored: ResultsPage):
     return scored
 
 
+def wheel(view, delta: int, modifiers=Qt.KeyboardModifier.NoModifier) -> None:
+    """Send one wheel notch (``delta`` 120 = up) to the middle of ``view``."""
+    viewport = view.viewport()
+    centre = QPointF(viewport.rect().center())
+    event = QWheelEvent(
+        centre, QPointF(viewport.mapToGlobal(centre.toPoint())), QPoint(),
+        QPoint(0, delta), Qt.MouseButton.NoButton, modifiers,
+        Qt.ScrollPhase.NoScrollPhase, False,
+    )
+    QApplication.sendEvent(viewport, event)
+
+
 class TestTheViewerControls:
     def test_the_sheet_opens_fitted_to_its_width(self, shown: ResultsPage):
         view = shown.marked_sheet.view
@@ -253,6 +265,40 @@ class TestTheViewerControls:
         panned = horizontal.value()
         qtbot.mouseClick(viewer.buttons["left"], Qt.MouseButton.LeftButton)
         assert horizontal.value() < panned
+
+    def test_the_wheel_scrolls_and_ctrl_wheel_zooms(self, qtbot, shown: ResultsPage):
+        # A touchpad drag arrives as wheel events: it must move the sheet,
+        # not change the zoom.
+        view = shown.marked_sheet.view
+        vertical = view.verticalScrollBar()
+        before = view.zoom()
+        wheel(view, -120)
+        assert view.zoom() == pytest.approx(before)
+        assert vertical.value() > vertical.minimum()
+        wheel(view, 120, Qt.KeyboardModifier.ControlModifier)
+        assert view.zoom() == pytest.approx(before * 1.25)
+        assert view.mode == "manual"
+        for _ in range(3):
+            view.zoom_in()
+        horizontal = view.horizontalScrollBar()
+        start = horizontal.value()
+        wheel(view, -120, Qt.KeyboardModifier.ShiftModifier)
+        assert horizontal.value() != start
+
+    def test_dragging_pans_without_zooming(self, qtbot, shown: ResultsPage):
+        view = shown.marked_sheet.view
+        viewport = view.viewport()
+        vertical = view.verticalScrollBar()
+        before = view.zoom()
+        start = viewport.rect().center()
+        qtbot.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+        for step in range(1, 11):
+            qtbot.mouseMove(viewport, start - QPoint(0, 20 * step))
+        qtbot.mouseRelease(
+            viewport, Qt.MouseButton.LeftButton, pos=start - QPoint(0, 200)
+        )
+        assert view.zoom() == pytest.approx(before)
+        assert vertical.value() > vertical.minimum()
 
     def test_the_controls_wait_for_a_sheet(self, qtbot, scored: ResultsPage):
         viewer = scored.marked_sheet.viewer

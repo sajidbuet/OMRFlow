@@ -25,6 +25,11 @@ produced them, because that is how the work was sequenced and how
 - **Template:** the sheet opens fitted to the view; a fit made while the
   stage was hidden (which left it at about 5%) is redone when it is shown.
 - **Answer Key:** the full-credit help no longer names Set A and Set B.
+- **Results: the marked sheet scrolls instead of zooming.** Every wheel event
+  zoomed, so a touchpad drag (delivered as wheel events) changed the zoom
+  instead of moving the sheet. The wheel / two-finger scroll now scrolls,
+  Shift+wheel scrolls sideways, and Ctrl+wheel or a pinch zooms; dragging
+  pans as before (F1 lists them).
 - **A sheet rejected for a rescan could not be settled when no rescan would
   come.** An expelled candidate's sheet, or one rejected under the wrong
   category, kept the results "incomplete: awaiting rescan" with no way to say

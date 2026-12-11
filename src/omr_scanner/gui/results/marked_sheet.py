@@ -586,10 +586,29 @@ class _ZoomView(QGraphicsView):
                 bar.setValue(bar.value() + int(direction * extent * PAN_FRACTION))
 
     def wheelEvent(self, event: QWheelEvent) -> None:
+        """The wheel - or a touchpad's two-finger drag - scrolls; Ctrl zooms.
+
+        Zooming on every wheel event made a touchpad drag (which Windows
+        delivers as wheel events) change the zoom instead of moving the sheet.
+        A touchpad pinch arrives as Ctrl+wheel, so it still zooms.
+        """
         if not self.has_image():
             return
-        step = ZOOM_STEP if event.angleDelta().y() > 0 else 1 / ZOOM_STEP
-        self.zoom_by(step, under_mouse=True)
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            delta = event.angleDelta().y() or event.pixelDelta().y()
+            if delta:
+                step = ZOOM_STEP if delta > 0 else 1 / ZOOM_STEP
+                self.zoom_by(step, under_mouse=True)
+            event.accept()
+            return
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            # Sideways; Qt leaves Shift+wheel on the vertical bar.
+            delta = event.angleDelta().y() or event.angleDelta().x()
+            bar = self.horizontalScrollBar()
+            bar.setValue(bar.value() - int(delta / 120 * bar.singleStep() * 3))
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     def mouseDoubleClickEvent(self, _event: object) -> None:
         self.double_clicked.emit()
@@ -606,7 +625,8 @@ SHEET_HELP = (
     "Green: the right answer. Red cross: the candidate's wrong mark. Dashed "
     "green: the answer to a question left blank. Orange-edged label: an answer "
     "corrected on Resolve. Blue boxes: the alignment markers. Zoom with the "
-    "buttons or the wheel; pan with the arrows or by dragging."
+    "buttons, Ctrl+wheel or a pinch; move the sheet by dragging it, with the "
+    "wheel (Shift+wheel sideways) or with the arrows."
 )
 
 

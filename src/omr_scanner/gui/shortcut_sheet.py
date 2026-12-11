@@ -46,7 +46,9 @@ TEMPLATE: tuple[tuple[str, str], ...] = (
 
 RESULTS: tuple[tuple[str, str], ...] = (
     ("Double-click the marked sheet", "Open it in a larger window (double-click again to close)"),
-    ("Mouse wheel on a sheet", "Zoom the sheet; the toolbar buttons do the same without a wheel"),
+    ("Drag the marked sheet", "Move (pan) it"),
+    ("Wheel / two-finger scroll", "Scroll the sheet; Shift+wheel scrolls sideways"),
+    ("Ctrl+wheel / pinch", "Zoom the sheet; the toolbar buttons do the same"),
 )
 
 
