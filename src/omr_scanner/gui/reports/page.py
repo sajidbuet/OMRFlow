@@ -549,6 +549,18 @@ class ReportsPage(WorkflowPage):
             if code in covered:
                 continue
             rows.append(SetRow(set_id="", set_code=code, overview=overview))
+        if sum(1 for row in rows if row.is_defined) > 1:
+            # Every set's candidates in one workbook, with one merit list.
+            rows.append(
+                SetRow(
+                    set_id="", set_code=rosterless_results.COMBINED_CODE,
+                    description=(
+                        "All sets combined - one merit list from every set's "
+                        "candidate list (calculate results first)"
+                    ),
+                    rosterless=True,
+                )
+            )
         return rows
 
     def _common_row(self, database: ProjectDatabase) -> SetRow:

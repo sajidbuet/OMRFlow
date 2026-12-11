@@ -31,7 +31,25 @@ produced them, because that is how the work was sequenced and how
     both explained in Remarks. A sheet with no set, no verified key or
     answers still under review is listed without a mark, with the reason.
     Sheets with no set read go into a separate *SetUnknown* workbook. XLSX
-    only: PDF needs a result template.
+    only: PDF needs a result template. *Calculate Results* on the Results
+    stage writes these workbooks too and opens the exports folder.
+- **Combined merit list** (*ALL-SETS-MERIT* on Reports): every set in one
+  workbook with a Set column and a single merit list across all sets. With
+  the candidate list ignored it lists every scanned sheet; with one list per
+  set (two or more sets) it lists every candidate of every set's list, with
+  their stored mark, ABSENT or EXPELLED.
+- **Expel a candidate**: the Reject dialog on Resolve (and Reject / Exclude
+  on Attendance) offers *Candidate expelled / script cancelled*. The sheet is
+  excluded with no rescan expected, and results show EXPELLED instead of
+  ABSENT. An unread Student ID must be typed.
+- **Accept All as Read** on the Resolve stage: an operator override that
+  resolves every open conflict of the scan session with its machine reading,
+  confirmed and recorded against the reviewer (each can be reopened), so the
+  session can close and results run.
+- **Reconcile automatically and score**: Calculate Results on a candidate
+  list not yet reconciled against the session offers to reconcile it now
+  (audited); unresolved exceptions leave those candidates unscored, with
+  the reason.
 
 ## [0.1.1-alpha.3] - 2026-12-09
 

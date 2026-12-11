@@ -28,7 +28,13 @@ from omr_scanner.gui.pages import WORKFLOW_PAGES
 from omr_scanner.gui.reports.layout_dialog import ReportLayoutDialog
 from omr_scanner.gui.reports.page import ReportsPage
 from omr_scanner.gui.reports.template_dialog import TemplateMappingDialog
-from omr_scanner.services import batch_store, reconciliation_store, report_store, scoring_store
+from omr_scanner.services import (
+    batch_store,
+    reconciliation_store,
+    report_store,
+    rosterless_results,
+    scoring_store,
+)
 from omr_scanner.services.answer_key import plan_for, read_key
 from omr_scanner.services.candidate_import import ColumnMapping, RosterValidation
 from omr_scanner.services.recognition_models import (
@@ -562,8 +568,10 @@ def _rolls_in(path: Path, sheet_name: str) -> set[str]:
 class TestDefinedSetsAreListed:
     def test_every_defined_set_appears_as_its_own_row(self, multi_set_page: ReportsPage):
         codes = [row.set_code for row in multi_set_page.state.sets]
-        assert codes == ["10", "11"]
-        assert all(row.is_defined for row in multi_set_page.state.sets)
+        # Every defined set, then the combined merit list of all of them.
+        assert codes == ["10", "11", rosterless_results.COMBINED_CODE]
+        assert all(row.is_defined for row in multi_set_page.state.sets[:2])
+        assert multi_set_page.state.sets[2].rosterless
 
     def test_each_row_names_its_own_attendance_workbook(self, multi_set_page: ReportsPage):
         by_code = {row.set_code: row for row in multi_set_page.state.sets}
@@ -581,7 +589,7 @@ class TestDefinedSetsAreListed:
         assert by_code["11"].candidate_count == 2
 
     def test_the_table_shows_one_row_per_set(self, multi_set_page: ReportsPage):
-        assert multi_set_page.set_table.rowCount() == 2
+        assert multi_set_page.set_table.rowCount() == 3
         assert multi_set_page.set_table.item(0, 0).text() == "10"
         assert multi_set_page.set_table.item(1, 0).text() == "11"
 
@@ -599,6 +607,37 @@ class TestDefinedSetsAreListed:
         self, multi_set_page: ReportsPage, project_session: ProjectSession
     ):
         assert project_session.exam_name in multi_set_page.exam_name_label.text()
+
+
+class TestCombinedMeritList:
+    def test_every_set_is_combined_into_one_merit_list(
+        self, qtbot, multi_set_page: ReportsPage
+    ):
+        import openpyxl
+
+        row = next(
+            index for index, item in enumerate(multi_set_page.state.sets)
+            if item.set_code == rosterless_results.COMBINED_CODE
+        )
+        multi_set_page.set_table.selectRow(row)
+        assert multi_set_page.generate_xlsx_button.isEnabled()
+        with qtbot.waitSignal(multi_set_page.reports_generated, timeout=30_000):
+            assert multi_set_page.generate_selected_xlsx()
+        pattern = f"*{rosterless_results.COMBINED_CODE}*.xlsx"
+        (path,) = multi_set_page._output_dir().glob(pattern)
+        workbook = openpyxl.load_workbook(path)
+        try:
+            sheet = workbook[rosterless_results.RESULT_SHEET_NAME]
+            assert [cell.value for cell in sheet[4]][:7] == list(
+                rosterless_results.NAMED_COMBINED_HEADERS
+            )
+            sets = {
+                sheet.cell(row=index, column=4).value for index in range(5, sheet.max_row + 1)
+            }
+            assert {"10", "11"} <= sets
+            assert sheet.max_row - 4 == 4  # two candidates in each set's list
+        finally:
+            workbook.close()
 
 
 def _generate_set(qtbot, page: ReportsPage, batches, code: str) -> None:
@@ -710,7 +749,7 @@ class TestMissingAttendance:
 
     def test_it_is_still_listed_rather_than_hidden(self, page_with_unattended_set):
         codes = [row.set_code for row in page_with_unattended_set.state.sets]
-        assert codes == ["10", "11", "12"]
+        assert codes == ["10", "11", "12", rosterless_results.COMBINED_CODE]
 
     def test_its_status_says_it_has_no_attendance_file(self, page_with_unattended_set):
         row = next(
