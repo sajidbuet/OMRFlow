@@ -118,3 +118,39 @@ class TestLeftButtonBehaviourIsUnaffected:
         QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start + QPoint(20, 15))
         moved_rect = canvas._scene.region_items["z"].scene_rect()
         assert moved_rect.x() != 50 or moved_rect.y() != 50
+
+
+class TestFitFollowsTheWindow:
+    """Quick-wins round: a template opened while hidden is fitted when shown."""
+
+    def test_a_fit_made_in_a_tiny_viewport_is_redone_on_resize(self, qtbot):
+        from omr_scanner.gui.template_designer.canvas import TemplateCanvasView as TemplateCanvas
+
+        view = TemplateCanvas()
+        qtbot.addWidget(view)
+        view.resize(60, 40)
+        view.set_blank_canvas(2000, 2800)
+        tiny = view.zoom
+        view.resize(900, 900)
+        view.show()
+        qtbot.waitUntil(lambda: view.zoom > tiny * 1.5, timeout=2000)
+        viewport = view.viewport().size()
+        assert view.zoom == pytest.approx(
+            min(viewport.width() / 2000, viewport.height() / 2800)
+        )
+        assert view.fitted
+
+    def test_a_hand_zoom_is_kept_across_a_resize(self, qtbot):
+        from omr_scanner.gui.template_designer.canvas import TemplateCanvasView as TemplateCanvas
+
+        view = TemplateCanvas()
+        qtbot.addWidget(view)
+        view.resize(600, 600)
+        view.show()
+        view.set_blank_canvas(2000, 2800)
+        view.zoom_in()
+        chosen = view.zoom
+        assert not view.fitted
+        view.resize(900, 900)
+        qtbot.wait(50)
+        assert view.zoom == chosen

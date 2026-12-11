@@ -294,6 +294,9 @@ class TemplateCanvasView(QGraphicsView):
         self.setMouseTracking(True)
 
         self._zoom = 1.0
+        # Fitted until the operator zooms by hand: a fit made while the page
+        # was hidden (a tiny viewport, hence "5%") is redone once it is shown.
+        self._fitted = False
         self._grid_visible = False
         self._grid_size_px = 0.0
         self._space_panning = False
@@ -515,16 +518,24 @@ class TemplateCanvasView(QGraphicsView):
         """Current zoom factor; ``1.0`` is 100%."""
         return self._zoom
 
+    @property
+    def fitted(self) -> bool:
+        """Whether the view is following the window (fit) rather than a hand zoom."""
+        return self._fitted
+
     def zoom_in(self) -> None:
         """Zoom in by one step, anchored under the mouse."""
+        self._fitted = False
         self._apply_zoom(self._zoom * ZOOM_STEP)
 
     def zoom_out(self) -> None:
         """Zoom out by one step."""
+        self._fitted = False
         self._apply_zoom(self._zoom / ZOOM_STEP)
 
     def zoom_to_actual_size(self) -> None:
         """Show the image at exactly 100%."""
+        self._fitted = False
         self._apply_zoom(1.0)
 
     def fit_to_window(self) -> None:
@@ -534,6 +545,7 @@ class TemplateCanvasView(QGraphicsView):
         width, height = self._image_size
         if width <= 0 or height <= 0:
             return
+        self._fitted = True
         viewport = self.viewport().size()
         factor = min(viewport.width() / width, viewport.height() / height)
         self._apply_zoom(max(MIN_ZOOM, min(MAX_ZOOM, factor)))
@@ -731,8 +743,15 @@ class TemplateCanvasView(QGraphicsView):
         self._apply_cursor()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
-        """Keep the fit-to-window behaviour stable across a window resize."""
+        """Keep the fit-to-window behaviour stable across a window resize.
+
+        While the view is fitted (not zoomed by hand) it refits, so a template
+        opened while this page was hidden is not left at the hidden viewport's
+        scale when the page appears.
+        """
         super().resizeEvent(event)
+        if self._fitted:
+            self.fit_to_window()
 
     # ------------------------------------------------------------------
     # Wiring item signals up to widget-level signals
