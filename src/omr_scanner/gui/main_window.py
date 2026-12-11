@@ -144,8 +144,8 @@ from omr_scanner.gui.reviewer_dialog import ReviewerDialog
 from omr_scanner.gui.scan.page import ScanPage
 from omr_scanner.gui.settings_dialog import SettingsDialog
 from omr_scanner.gui.template_designer.page import TemplateDesignerPage
-from omr_scanner.gui.theme import Chrome
-from omr_scanner.gui.ui_scale import UiScaleManager
+from omr_scanner.gui.theme import Chrome, FontSize
+from omr_scanner.gui.ui_scale import UiScaleManager, set_relative_font
 from omr_scanner.gui.widgets import (
     AppChrome,
     AppStatus,
@@ -979,15 +979,21 @@ class MainWindow(QMainWindow):
         bundle saved to ..." - and those are transient notifications with
         nowhere else to appear.
         """
-        self.statusBar().showMessage(f"{APPLICATION_NAME} {__version__} ready")
-        # The one permanent item: who decisions are being recorded against,
-        # always visible and one click from changing.
+        # One status line (quick-wins round): the footer shows the bar's
+        # transient messages and the reviewer, and the native bar - which
+        # every ``showMessage`` still goes to - is hidden.
+        bar = self.statusBar()
+        bar.messageChanged.connect(self.footer.show_message)
+        bar.setVisible(False)
+        # Who decisions are being recorded against, always visible and one
+        # click from changing.
         self.reviewer_status_button = QToolButton(self)
         self.reviewer_status_button.setObjectName("reviewerStatusButton")
         self.reviewer_status_button.setAutoRaise(True)
         self.reviewer_status_button.setToolTip("Change the reviewer (File > Set Reviewer...)")
         self.reviewer_status_button.clicked.connect(self.set_reviewer)
-        self.statusBar().addPermanentWidget(self.reviewer_status_button)
+        set_relative_font(self.reviewer_status_button, FontSize.FOOTER)
+        self.footer.add_trailing_widget(self.reviewer_status_button)
         self._show_reviewer_status()
 
     def _show_reviewer_status(self) -> None:

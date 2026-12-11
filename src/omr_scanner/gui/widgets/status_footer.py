@@ -271,6 +271,12 @@ class StatusFooter(QWidget):
         )
         self.project_separator = self._small_label(SEPARATOR, "appFooterSeparator")
         self.project_label = self._eliding_label("appFooterProject")
+        # Transient messages ("Project opened", "Interface zoom: 120%") - the
+        # one status line carries them, so there is no second bar below.
+        self.message_separator = self._small_label(SEPARATOR, "appFooterSeparator")
+        self.message_label = self._eliding_label("appFooterMessage")
+        self.message_label.setAccessibleName("Status message")
+        self._trailing: list[QWidget] = []
 
         self.credit_label = self._small_label(
             f'Developed by <a href="{developer_url}">{developer_name}</a>',
@@ -302,6 +308,7 @@ class StatusFooter(QWidget):
         self.set_project_title(None)
         self._apply_tier(FooterTier.FULL)
         self.set_status(AppStatus.READY)
+        self.show_message("")
 
     def _small_label(self, text: str, object_name: str) -> QLabel:
         label = QLabel(text, self)
@@ -367,6 +374,19 @@ class StatusFooter(QWidget):
             f"Open project: {cleaned}" if cleaned else NO_PROJECT_TEXT
         )
 
+    def show_message(self, text: str) -> None:
+        """Show a transient message (``""`` clears it)."""
+        self.message_label.set_full_text(text)
+        self.message_label.setToolTip(text)
+        self.message_separator.setVisible(bool(text))
+
+    def add_trailing_widget(self, widget: QWidget) -> None:
+        """Put ``widget`` at the right-hand end of the line (the reviewer)."""
+        widget.setParent(self)
+        self._trailing.append(widget)
+        self._tier = None
+        self._apply_tier(self.tier_for_width(self.width()) if self.width() > 0 else FooterTier.FULL)
+
     @property
     def project_title(self) -> str | None:
         """The open project's title, or ``None`` when none is."""
@@ -411,6 +431,10 @@ class StatusFooter(QWidget):
             + self.status_dot.width()
             + px(Footer.STATUS_DOT_GAP)
             + self.status_label.sizeHint().width()
+            + sum(
+                widget.sizeHint().width() + px(Footer.SEPARATOR_MARGIN)
+                for widget in self._trailing
+            )
         )
 
     def _width_for(self, tier: FooterTier) -> int:
@@ -449,10 +473,14 @@ class StatusFooter(QWidget):
         return width
 
     def tier_for_width(self, available: int) -> FooterTier:
-        """The most complete tier that fits in ``available`` pixels."""
-        for tier in (FooterTier.FULL, FooterTier.NO_LICENCE, FooterTier.NO_CREDIT):
-            if available >= self._width_for(tier):
-                return tier
+        """One line when everything fits, else two - nothing is ever dropped.
+
+        The developer credit and the licence stay on screen at every width
+        (quick-wins round): when they do not fit beside the rest they move to
+        a second line rather than disappearing.
+        """
+        if available >= self._width_for(FooterTier.FULL):
+            return FooterTier.FULL
         return FooterTier.STACKED
 
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -472,7 +500,8 @@ class StatusFooter(QWidget):
         self._primary.addWidget(self.version_label)
         self._primary.addWidget(self.project_separator)
         self._primary.addWidget(self.project_label, 1)
-        self._primary.addStretch(1)
+        self._primary.addWidget(self.message_separator)
+        self._primary.addWidget(self.message_label, 3)
 
         # Right: credit, then licence, then status - the brief's own order.
         if tier in (FooterTier.FULL, FooterTier.NO_LICENCE):
@@ -488,6 +517,8 @@ class StatusFooter(QWidget):
         self._primary.addWidget(self.status_dot)
         self._primary.addSpacing(dot_gap)
         self._primary.addWidget(self.status_label)
+        for widget in self._trailing:
+            self._primary.addWidget(widget)
 
         if tier is FooterTier.STACKED:
             self._secondary.addWidget(self.licence_label)

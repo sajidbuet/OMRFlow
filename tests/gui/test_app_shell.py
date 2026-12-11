@@ -547,18 +547,29 @@ class TestHFooterLayout:
         assert licence.x() > window.footer.width() / 2
         assert licence.x() > window.footer.credit_label.x()
 
-    def test_the_licence_text_is_the_first_thing_dropped(self, window: MainWindow):
-        footer = window.footer
-        full = footer._width_for(FooterTier.FULL)
-        assert footer.tier_for_width(full - 1) is FooterTier.NO_LICENCE
-
-    def test_the_credit_goes_after_the_licence_and_before_anything_else(
+    def test_the_credit_and_licence_are_never_dropped_only_moved_down(
         self, window: MainWindow
     ):
+        """Quick-wins round: one line when it fits, else two; nothing hidden."""
         footer = window.footer
-        assert footer.tier_for_width(footer._width_for(FooterTier.NO_LICENCE) - 1) is (
-            FooterTier.NO_CREDIT
-        )
+        full = footer._width_for(FooterTier.FULL)
+        assert footer.tier_for_width(full) is FooterTier.FULL
+        assert footer.tier_for_width(full - 1) is FooterTier.STACKED
+
+    def test_one_status_line_carries_messages_and_the_reviewer(
+        self, window: MainWindow
+    ):
+        window.resize(1600, 900)
+        window.show()
+        QApplication.processEvents()
+        assert not window.statusBar().isVisible()
+        window.statusBar().showMessage("Project closed")
+        assert window.footer.message_label.full_text == "Project closed"
+        assert window.footer.message_separator.isVisibleTo(window.footer)
+        window.statusBar().clearMessage()
+        assert window.footer.message_label.full_text == ""
+        assert window.reviewer_status_button.parent() is window.footer
+        assert window.reviewer_status_button.isVisible()
 
     def test_the_credit_reflows_to_a_second_line_rather_than_vanishing(
         self, window: MainWindow
