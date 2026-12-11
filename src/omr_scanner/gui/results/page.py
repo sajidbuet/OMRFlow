@@ -1234,7 +1234,7 @@ class ResultsPage(WorkflowPage):
             format_combo.addItem(
                 f"{label} (.{extension})"
                 + (" - lossless, about 6 MB a sheet" if extension == "png"
-                   else " - about 1 MB a sheet"),
+                   else " - about 1.5 MB a sheet"),
                 extension,
             )
         form.addRow("Format:", format_combo)
