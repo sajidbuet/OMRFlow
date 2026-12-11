@@ -83,6 +83,19 @@ UNKNOWN_SET = "(not known)"
 # ----------------------------------------------------------------------
 # Reject dialog
 # ----------------------------------------------------------------------
+RESCAN_EXPLANATION = (
+    "The scan stops counting towards any result at once. Nothing is "
+    "deleted: the image, what was read and every decision on it are "
+    "kept, and the rejection can be undone until a rescan is confirmed."
+)
+EXPEL_EXPLANATION = (
+    "The candidate is expelled and this script is cancelled: it is excluded "
+    "from scoring, no rescan is expected, and the results show the candidate "
+    "as EXPELLED instead of ABSENT. Nothing is deleted, and it can be "
+    "restored on the Attendance stage."
+)
+
+
 class RejectScanDialog(QDialog):
     """Ask, for one named scan, why it is unusable.
 
@@ -114,6 +127,8 @@ class RejectScanDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("rejectScanDialog")
+        # An ID with an unread position names nobody (RescanCase.identity).
+        self._recognised_id_reliable = bool(recognised_id) and "?" not in recognised_id
         self.setWindowTitle("Reject scan - rescan required")
         scale_widget(self, minimum_width=460)
         layout = QVBoxLayout(self)
@@ -129,11 +144,8 @@ class RejectScanDialog(QDialog):
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        explain = QLabel(
-            "The scan stops counting towards any result at once. Nothing is "
-            "deleted: the image, what was read and every decision on it are "
-            "kept, and the rejection can be undone until a rescan is confirmed."
-        )
+        explain = QLabel(RESCAN_EXPLANATION)
+        self.explain_label = explain
         explain.setWordWrap(True)
         explain.setStyleSheet(f"color: {Color.TEXT_TERTIARY};")
         layout.addWidget(explain)
@@ -144,6 +156,13 @@ class RejectScanDialog(QDialog):
         self.reason_combo.setObjectName("rejectReasonCombo")
         for reason in RESCAN_REASONS:
             self.reason_combo.addItem(reason.label, userData=reason.value)
+        # Not a rescan: the script is cancelled for good, and the results show
+        # the candidate EXPELLED rather than absent.
+        self.reason_combo.insertSeparator(self.reason_combo.count())
+        self.reason_combo.addItem(
+            RejectionReason.EXPELLED.label, userData=RejectionReason.EXPELLED.value
+        )
+        self.reason_combo.currentIndexChanged.connect(self._on_reason_changed)
         form.addRow("Reason", self.reason_combo)
 
         self.note_edit = QLineEdit()
@@ -197,6 +216,26 @@ class RejectScanDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    @property
+    def expels(self) -> bool:
+        """Whether the chosen reason expels the candidate rather than asking for a rescan."""
+        return self.selected_reason() is RejectionReason.EXPELLED
+
+    def _on_reason_changed(self, _index: int) -> None:
+        expel = self.expels
+        self.setWindowTitle(
+            "Expel candidate - cancel script" if expel else "Reject scan - rescan required"
+        )
+        self.reject_button.setText(
+            "Expel - cancel script" if expel else "Reject - rescan required"
+        )
+        self.explain_label.setText(EXPEL_EXPLANATION if expel else RESCAN_EXPLANATION)
+        self.identity_edit.setPlaceholderText(
+            "The expelled candidate's Student ID - needed when it was not read"
+            if expel
+            else "Optional - the Student ID written on the paper, if readable"
+        )
+
     def selected_reason(self) -> RejectionReason:
         """The reason the combo shows."""
         return RejectionReason(self.reason_combo.currentData())
@@ -211,9 +250,15 @@ class RejectScanDialog(QDialog):
         )
 
     def _accept_if_valid(self) -> None:
-        reason, note, _identity, _set = self.values()
+        reason, note, identity, _set = self.values()
         if reason.requires_note and not note:
             self.problem_label.setText("Describe why the scan is unusable when choosing 'Other'.")
+            return
+        if self.expels and not (identity or self._recognised_id_reliable):
+            self.problem_label.setText(
+                "The Student ID was not read. Type the expelled candidate's Student "
+                "ID so the results can show them as EXPELLED."
+            )
             return
         self.accept()
 

@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 from omr_scanner.domain.reporting import (
     ABSENT_MARK_DISPLAY,
     ABSENT_RANK_DISPLAY,
+    EXPELLED_MARK_DISPLAY,
     column_letter,
     rank_formula,
     safe_cell_text,
@@ -182,6 +183,10 @@ class CandidateReportRow:
     """``None`` for an absentee, or for a present candidate with no score yet
     (which :mod:`omr_scanner.services.report_readiness` should already have
     blocked from *final* export, but a draft/preview may still render)."""
+    expelled: bool = False
+    """The candidate was expelled (script cancelled): written ``EXPELLED``
+    instead of ``ABSENT``. Always paired with ``is_absent=True`` - an expelled
+    candidate has no mark and no rank, exactly as an absentee."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,7 +264,9 @@ def populate_rollwise(
                 continue
 
             if decision.is_absent:
-                marks_cell.value = ABSENT_MARK_DISPLAY
+                marks_cell.value = (
+                    EXPELLED_MARK_DISPLAY if decision.expelled else ABSENT_MARK_DISPLAY
+                )
                 if rank_cell is not None:
                     rank_cell.value = ABSENT_RANK_DISPLAY
                 absent_written += 1

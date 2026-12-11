@@ -215,6 +215,9 @@ class RejectionReason(StrEnum):
     DUPLICATE = "duplicate"
     ACCIDENTAL_SCAN = "accidental_scan"
     BLANK_UNUSABLE = "blank_unusable"
+    EXPELLED = "expelled"
+    """The candidate was expelled / their script cancelled: excluded, never
+    rescanned, and shown as ``EXPELLED`` (not absent) in the results."""
     OTHER = "other"
 
     @property
@@ -239,6 +242,7 @@ _REASON_LABELS: dict[RejectionReason, str] = {
     RejectionReason.DUPLICATE: "Duplicate scan of a kept script",
     RejectionReason.ACCIDENTAL_SCAN: "Accidental / unwanted scan",
     RejectionReason.BLANK_UNUSABLE: "Blank or unusable sheet",
+    RejectionReason.EXPELLED: "Candidate expelled / script cancelled",
     RejectionReason.OTHER: "Other (explain in the note)",
 }
 
@@ -259,6 +263,7 @@ EXCLUSION_REASONS: tuple[RejectionReason, ...] = (
     RejectionReason.ACCIDENTAL_SCAN,
     RejectionReason.DUPLICATE,
     RejectionReason.BLANK_UNUSABLE,
+    RejectionReason.EXPELLED,
     RejectionReason.OTHER,
 )
 """Reasons offered by *Reject / Exclude* - why a sheet takes no part at all."""

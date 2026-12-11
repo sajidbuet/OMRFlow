@@ -4592,7 +4592,10 @@ class ResolvePage(WorkflowPage):
         declared_candidate_id: str = "",
         declared_set_code: str = "",
     ) -> bool:
-        """Reject the sheet on screen, pending a rescan.
+        """Reject the sheet on screen, pending a rescan - or expel its candidate.
+
+        :attr:`RejectionReason.EXPELLED` excludes the sheet instead (no rescan);
+        the results then show the candidate ``EXPELLED``.
 
         The sheet the selected conflict is on - or, in *All processed sheets*,
         the selected sheet, which need have no conflict at all. Either way it
@@ -4610,15 +4613,27 @@ class ResolvePage(WorkflowPage):
             return False
         scan_id = target[0]
         try:
-            scan_lifecycle.reject_scan(
-                database,
-                scan_id,
-                reviewer=self.state.reviewer,
-                reason=reason,
-                note=note,
-                declared_candidate_id=declared_candidate_id,
-                declared_set_code=declared_set_code,
-            )
+            if reason is RejectionReason.EXPELLED:
+                # Expelled: the script is cancelled for good - excluded, never
+                # rescanned, and the candidate shown EXPELLED in the results.
+                scan_lifecycle.exclude_scan(
+                    database,
+                    scan_id,
+                    reviewer=self.state.reviewer,
+                    reason=reason,
+                    note=note,
+                    declared_candidate_id=declared_candidate_id,
+                )
+            else:
+                scan_lifecycle.reject_scan(
+                    database,
+                    scan_id,
+                    reviewer=self.state.reviewer,
+                    reason=reason,
+                    note=note,
+                    declared_candidate_id=declared_candidate_id,
+                    declared_set_code=declared_set_code,
+                )
         except OMRScannerError as exc:
             report_error(self, exc, context="Reject scan")
             return False

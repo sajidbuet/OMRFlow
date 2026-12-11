@@ -45,6 +45,7 @@ def evaluate(
     unattached_rescans: Sequence[str] = (),
     unattached_deferred: Sequence[str] = (),
     all_sets: bool = False,
+    expelled: frozenset[str] = frozenset(),
 ) -> ReadinessReport:
     """Build the full readiness report for one set.
 
@@ -69,6 +70,9 @@ def evaluate(
             template lists every set's candidates, each marked against their
             own set's key, so no candidate is "on the wrong set" and the key
             check is each candidate's own (a missing key leaves them unscored).
+        expelled: Candidates whose script was cancelled (*Candidate
+            expelled*). They are written ``EXPELLED``, so nothing about their
+            attendance or mark is an issue.
 
     Returns:
         Every issue found. Blocking issues (the default) prevent **Final
@@ -109,6 +113,7 @@ def evaluate(
             results_by_candidate=results_by_candidate,
             set_code=set_code,
             all_sets=all_sets,
+            expelled=expelled,
         )
     )
     issues.extend(_stale_result_issues(roster, results_by_candidate))
@@ -178,12 +183,13 @@ def _cross_reference_issues(
     results_by_candidate: Mapping[str, StoredResult],
     set_code: str,
     all_sets: bool = False,
+    expelled: frozenset[str] = frozenset(),
 ) -> list[ReadinessIssue]:
     """Every disagreement between the template, reconciliation and scoring."""
     issues: list[ReadinessIssue] = []
 
     for row in roster.rows:
-        if not row.roll:
+        if not row.roll or row.roll in expelled:
             continue
         entry = entries_by_id.get(row.roll)
         if entry is None or not entry.is_registered:

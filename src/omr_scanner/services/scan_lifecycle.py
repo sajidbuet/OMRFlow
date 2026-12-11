@@ -881,6 +881,7 @@ def _write_disposition(
     detail: str,
     moment: datetime,
     readings: _ProjectReadings,
+    declared_candidate_id: str = "",
 ) -> LifecycleState:
     """Move one scan to ``target`` (excluded or deferred), with its ledger entry.
 
@@ -919,7 +920,7 @@ def _write_disposition(
     row.state = target.value
     row.reason_code = reason.value if reason is not None else ""
     row.note = note
-    row.declared_candidate_id = ""
+    row.declared_candidate_id = declared_candidate_id.strip()
     row.declared_set_code = ""
     row.recognised_candidate_id = live_id.value if live_id is not None else ""
     row.recognised_set_code = live_set.value if live_set is not None else ""
@@ -954,7 +955,7 @@ def _write_disposition(
         reason_text=note,
         detail=_identity_detail(
             detail,
-            declared_id="",
+            declared_id=row.declared_candidate_id,
             declared_set="",
             recognised_id=row.recognised_candidate_id,
             recognised_set=row.recognised_set_code,
@@ -1002,6 +1003,7 @@ def exclude_scan(
     reviewer: str,
     reason: RejectionReason,
     note: str = "",
+    declared_candidate_id: str = "",
 ) -> RescanCase:
     """*Reject / Exclude*: take a sheet out of this examination's results.
 
@@ -1013,6 +1015,10 @@ def exclude_scan(
             :data:`~omr_scanner.domain.scan_lifecycle.EXCLUSION_REASONS`.
             :attr:`RejectionReason.OTHER` needs a note.
         note: The operator's own words.
+        declared_candidate_id: A Student ID read off the paper, for a sheet
+            whose ID was not read. Identifies the case only - and, for
+            :attr:`RejectionReason.EXPELLED`, whom the results show as
+            ``EXPELLED``.
 
     Returns:
         The scan's record, now :attr:`LifecycleState.EXCLUDED`.
@@ -1038,12 +1044,29 @@ def exclude_scan(
             session, scan,
             target=LifecycleState.EXCLUDED, reviewer=name, reason=reason,
             note=text, detail=_EXCLUDED_SENTENCE, moment=_now(), readings=readings,
+            declared_candidate_id=declared_candidate_id,
         )
     _LOGGER.info("Scan %d excluded by %s (%s)", scan_id, name, reason.value)
     _after_change(database, batch_id, scans=(scan_id,))
     case = get_case(database, scan_id)
     assert case is not None  # just written
     return case
+
+
+def expelled_candidates(database: ProjectDatabase, batch_id: str) -> frozenset[str]:
+    """The Student IDs of the session's sheets excluded as *Candidate expelled*.
+
+    Session-wide, like :func:`outstanding_for_set`: ``batch_id`` names the
+    scan session. A case is known by its declared ID, else its fully read
+    recognised one; an expelled sheet with neither names nobody.
+    """
+    return frozenset(
+        case.identity
+        for case in _session_cases_of(database, batch_id).values()
+        if case.state is LifecycleState.EXCLUDED
+        and case.reason is RejectionReason.EXPELLED
+        and case.identity
+    )
 
 
 def defer_scan(
@@ -3103,6 +3126,7 @@ __all__ = [
     "deferred_for_set",
     "exclude_scan",
     "execute_purge",
+    "expelled_candidates",
     "get_case",
     "incomplete_exports",
     "ineligible_scan_ids",

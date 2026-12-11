@@ -810,6 +810,9 @@ class SetGenerationInputs:
     unattached_deferred: tuple[str, ...] = ()
     """File names of deferred sheets that may belong to this set but are
     filed under no candidate - see :func:`_unattached_deferred`."""
+    expelled: frozenset[str] = frozenset()
+    """Candidates whose script was excluded as *Candidate expelled*: written
+    ``EXPELLED`` and never reported as missing a mark."""
 
 
 def gather_set_inputs(
@@ -836,6 +839,7 @@ def gather_set_inputs(
         question_plan_count=plan.question_count,
         unattached_rescans=_unattached_rescans(database, batch_id, set_code, entries),
         unattached_deferred=_unattached_deferred(database, batch_id, set_code, entries),
+        expelled=scan_lifecycle.expelled_candidates(database, batch_id),
     )
 
 
@@ -910,6 +914,11 @@ def _decisions_for(
     decisions: dict[str, rx.CandidateReportRow] = {}
     for row in roster.rows:
         if not row.roll:
+            continue
+        if row.roll in inputs.expelled:
+            decisions[row.roll] = rx.CandidateReportRow(
+                roll=row.roll, is_absent=True, expelled=True
+            )
             continue
         entry = entries_by_id.get(row.roll)
         if entry is None or not entry.is_registered:
@@ -1084,7 +1093,9 @@ def check_readiness(
         results_by_candidate=inputs.results_by_candidate,
         has_verified_key=inputs.verified_key is not None,
         unattached_rescans=inputs.unattached_rescans,
-        unattached_deferred=inputs.unattached_deferred,    all_sets=set_code == COMMON_SET_CODE,
+        unattached_deferred=inputs.unattached_deferred,
+        all_sets=set_code == COMMON_SET_CODE,
+        expelled=inputs.expelled,
     )
     report = with_session_issues(report, database, batch_id, final=for_final_export)
     return block_stale_results_for_final_export(report) if for_final_export else report
@@ -1459,6 +1470,7 @@ def generate_xlsx(
         unattached_rescans=inputs.unattached_rescans,
         unattached_deferred=inputs.unattached_deferred,
         all_sets=combined,
+        expelled=inputs.expelled,
     )
     readiness = with_session_issues(readiness, database, batch_id, final=final)
     scope = session_scope(database, batch_id)

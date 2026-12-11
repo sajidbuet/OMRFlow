@@ -267,3 +267,76 @@ def test_combined_result_lists_every_set_with_its_own_mark(common_exam, tmp_path
         assert "Question Stats - Set A" in workbook.sheetnames
     finally:
         workbook.close()
+
+
+def _scan_id(session, batch_id: str, index: int) -> int:
+    from sqlalchemy import select
+
+    from omr_scanner.database.models import BatchScan
+
+    with session.database.session() as db:
+        return int(
+            db.scalar(
+                select(BatchScan.scan_id)
+                .where(BatchScan.batch_id == batch_id)
+                .where(BatchScan.batch_index == index)
+            )
+        )
+
+
+def test_an_expelled_candidate_is_shown_expelled_not_absent(
+    common_exam, tmp_path: Path
+) -> None:
+    from omr_scanner.domain.scan_lifecycle import RejectionReason
+    from omr_scanner.services import report_store, scan_lifecycle
+
+    session, template, batch_id, assignment = common_exam
+    scan_lifecycle.exclude_scan(
+        session.database, _scan_id(session, batch_id, 1),  # Roll 1002
+        reviewer=OPERATOR, reason=RejectionReason.EXPELLED,
+    )
+    assert scan_lifecycle.expelled_candidates(session.database, batch_id) == {"1002"}
+    scoring_store.score_batch(
+        session.database, assignment.roster_id, batch_id, template, computed_by=OPERATOR
+    )
+    readiness = report_store.check_readiness(
+        session.database, assignment.roster_id, batch_id, template,
+        roster_mode.COMMON_SET_CODE, for_final_export=False,
+    )
+    assert not [issue for issue in readiness.issues if issue.roll == "1002"]
+
+    outcome = report_store.generate_xlsx(
+        session.database, assignment.roster_id, batch_id, template,
+        roster_mode.COMMON_SET_CODE, project_name="Common",
+        output_dir=tmp_path / "exports", computed_by=OPERATOR, final=False,
+    )
+    assert outcome.ok, outcome.warnings
+    workbook = openpyxl.load_workbook(outcome.output_path)
+    try:
+        sheet = workbook["Attendance"]
+        marks = {
+            sheet.cell(row=row, column=2).value: sheet.cell(row=row, column=4).value
+            for row in range(4, 4 + len(COMMON_ROLLS))
+        }
+        assert marks["1002"] == "EXPELLED"
+        assert marks["1099"] == "ABSENT"
+    finally:
+        workbook.close()
+
+
+def test_expelling_needs_an_identity_when_the_roll_was_not_read(qtbot) -> None:
+    from omr_scanner.domain.scan_lifecycle import RejectionReason
+    from omr_scanner.gui.review.rescan import RejectScanDialog
+
+    dialog = RejectScanDialog("sheet.png", "10?5", "B", ("A", "B"))
+    qtbot.addWidget(dialog)
+    dialog.reason_combo.setCurrentIndex(
+        dialog.reason_combo.findData(RejectionReason.EXPELLED.value)
+    )
+    assert dialog.expels and "Expel" in dialog.reject_button.text()
+    dialog._accept_if_valid()
+    assert dialog.result() == 0 and "Student ID" in dialog.problem_label.text()
+    dialog.identity_edit.setText("1005")
+    dialog._accept_if_valid()
+    assert dialog.result() == 1
+    assert dialog.values()[2] == "1005"

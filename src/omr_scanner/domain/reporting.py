@@ -49,6 +49,10 @@ the same way regardless of which spelling that set's own template happened to
 use beforehand.
 """
 
+EXPELLED_MARK_DISPLAY = "EXPELLED"
+"""What an expelled candidate's marks cell shows instead of ``ABSENT``: their
+script was cancelled (Reject / Exclude, reason *Candidate expelled*)."""
+
 ABSENT_RANK_DISPLAY = "---"
 """What an absent candidate's Merit/Rank cell shows, both as a literal value
 and as what the generated ``RANK.EQ`` formula evaluates to for that row."""
