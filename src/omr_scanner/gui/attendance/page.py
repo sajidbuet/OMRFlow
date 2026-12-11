@@ -142,6 +142,7 @@ from omr_scanner.services import (
     session_population,
     session_scope,
     set_attendance,
+    table_export,
 )
 from omr_scanner.services.candidate_import import (
     CandidateImportError,
@@ -805,6 +806,14 @@ class AttendancePage(WorkflowPage):
         )
         self.next_unresolved_button.clicked.connect(self.select_next_unresolved)
         footer.addWidget(self.next_unresolved_button)
+        self.export_view_button = QPushButton("Export View...")
+        self.export_view_button.setObjectName("exportAttendanceViewButton")
+        self.export_view_button.setToolTip(
+            "Save the rows shown - this filter and search, in this order - as "
+            "a CSV or Excel file."
+        )
+        self.export_view_button.clicked.connect(self.prompt_export_view)
+        footer.addWidget(self.export_view_button)
         layout.addLayout(footer)
         self.navigation_note = QLabel("")
         self.navigation_note.setObjectName("reconciliationNavigationNote")
@@ -1568,6 +1577,61 @@ class AttendancePage(WorkflowPage):
         self._refresh_inspector_context()
         self.refresh_table()
         self._update_enabled()
+
+    # ------------------------------------------------------------------
+    # Exporting the view
+    # ------------------------------------------------------------------
+    def view_rows(self) -> list[tuple[str, ...]]:
+        """The cells of every row shown, in the order shown."""
+        if self._disposition_view() is not None:
+            return [self._disposition_values(case) for case in self.state.dispositions]
+        return [self._entry_values(entry) for entry in self.state.entries]
+
+    def _default_export_name(self) -> str:
+        """``Attendance - <set> - <filter>``, safe as a file name."""
+        parts = ["Attendance"]
+        exam_set = self.selected_set()
+        if exam_set is not None:
+            parts.append(exam_set.display_label)
+        parts.append(self.status_filter.currentText())
+        name = " - ".join(part for part in parts if part)
+        return "".join(ch if ch not in '<>:"/\\|?*' else "_" for ch in name)
+
+    def prompt_export_view(self) -> None:
+        """Ask where to save the rows shown, then write them."""
+        session = self.state.session
+        folder = (
+            session.project.layout.exports_dir if session is not None else Path.home()
+        )
+        chosen, selected_filter = QFileDialog.getSaveFileName(
+            self,
+            "Export Attendance View",
+            str(Path(folder) / f"{self._default_export_name()}.xlsx"),
+            "Excel Workbook (*.xlsx);;CSV (*.csv)",
+        )
+        if not chosen:
+            return
+        path = Path(chosen)
+        if not path.suffix:
+            path = path.with_suffix(".csv" if "csv" in selected_filter.lower() else ".xlsx")
+        self.export_view_to(path)
+
+    def export_view_to(self, path: Path) -> Path | None:
+        """Write the rows shown to ``path`` (.csv or .xlsx)."""
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            written = table_export.export_table(
+                path, TABLE_COLUMNS, self.view_rows(), sheet_title="Attendance"
+            )
+        except (OMRScannerError, OSError) as exc:
+            message = getattr(exc, "user_message", "") or str(exc)
+            QMessageBox.warning(self, "Export failed", message)
+            return None
+        self.table_count_label.setText(
+            f"{len(self.view_rows())} row(s) exported to "
+            f"<b>{html.escape(written.name)}</b>."
+        )
+        return written
 
     # ------------------------------------------------------------------
     # Sample template
@@ -3418,6 +3482,7 @@ class AttendancePage(WorkflowPage):
         )
         self.import_button.setEnabled(can_choose)
         self.assign_existing_button.setEnabled(can_choose)
+        self.export_view_button.setEnabled(self.table.rowCount() > 0)
         self.reconcile_button.setEnabled(
             has_project and has_roster and not self._roster_ignored()
         )

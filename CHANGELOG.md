@@ -23,6 +23,9 @@ produced them, because that is how the work was sequenced and how
   script found*, unknown-ID or unread-ID row opens its scan with the Student
   ID box below it; when one expected-present candidate is clearly the closest
   ID it is offered in the box. Nothing is stored until Apply (or Enter).
+- **Attendance: Export View...** saves the rows shown (current filter,
+  search and sort) as Excel or CSV - for example the unresolved exceptions.
+  Cell text is never turned into a formula.
 - **Attendance table:** a *Room* column, and every column sorts on a click of
   its heading (again to reverse); numbers sort numerically.
 - **Candidate list** setting in *File > Project Configuration*, stored per

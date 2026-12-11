@@ -1439,3 +1439,29 @@ class TestRoomAndSorting:
         ]
         present = [room for room in rooms if room]
         assert present == sorted(present, key=str.casefold)
+
+
+class TestExportView:
+    def test_the_rows_shown_are_exported(self, imported: AttendancePage, tmp_path: Path):
+        import openpyxl
+
+        assert imported.export_view_button.isEnabled()
+        written = imported.export_view_to(tmp_path / "view.xlsx")
+        assert written is not None
+        sheet = openpyxl.load_workbook(written).active
+        assert [c.value for c in sheet[1]][:4] == ["Status", "Candidate ID", "Name", "Room"]
+        exported = [sheet.cell(row=r, column=2).value for r in range(2, sheet.max_row + 1)]
+        assert exported == [
+            imported.table.item(r, 1).text() for r in range(imported.table.rowCount())
+        ]
+        assert "exported to" in imported.table_count_label.text()
+
+    def test_csv_follows_the_filter(self, imported: AttendancePage, tmp_path: Path):
+        import csv
+
+        imported.status_filter.setCurrentIndex(0)  # Everything
+        written = imported.export_view_to(tmp_path / "all.csv")
+        assert written is not None
+        with written.open(encoding="utf-8-sig", newline="") as stream:
+            rows = list(csv.reader(stream))
+        assert len(rows) - 1 == imported.table.rowCount()
