@@ -662,6 +662,7 @@ class ResultsPage(WorkflowPage):
                 ),
             )
             return False
+        reconcile_first = False
         if candidates is None:
             # A whole-batch run over a list never reconciled against this
             # batch would "finish" having marked nobody. Refused, with the
@@ -670,13 +671,26 @@ class ResultsPage(WorkflowPage):
                 database, self.state.roster_ids, self.state.batch_id
             )
             if unreconciled:
-                QMessageBox.warning(
-                    self,
-                    "Not ready to score",
-                    "\n\n".join(item.describe(self.state.batch_id) for item in unreconciled),
-                )
-                self.refresh_table()
-                return False
+                # Override: reconcile them now with the Attendance stage's
+                # defaults, then mark - after the operator says so.
+                if not self.state.reviewer:
+                    QMessageBox.warning(
+                        self,
+                        "Not ready to score",
+                        "\n\n".join(
+                            item.describe(self.state.batch_id) for item in unreconciled
+                        )
+                        + "\n\nTo reconcile automatically instead, set your name in "
+                        "File > Settings first.",
+                    )
+                    self.refresh_table()
+                    return False
+                if not self.confirm_auto_reconcile(
+                    [item.describe(self.state.batch_id) for item in unreconciled]
+                ):
+                    self.refresh_table()
+                    return False
+                reconcile_first = True
 
         self.score_button.setEnabled(False)
         self.progress.setVisible(True)
@@ -690,6 +704,7 @@ class ResultsPage(WorkflowPage):
             self.state.template,
             computed_by=self.state.reviewer,
             candidates=candidates,
+            reconcile_first=reconcile_first,
             parent=self,
         )
         worker.ready.connect(self._on_scored)
@@ -699,6 +714,29 @@ class ResultsPage(WorkflowPage):
         self._workers.append(worker)
         worker.start()
         return True
+
+    def confirm_auto_reconcile(self, pending: list[str]) -> bool:
+        """Ask before reconciling automatically. Cancel is the default."""
+        box = QMessageBox(self)
+        box.setObjectName("autoReconcileConfirmation")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Attendance not reconciled")
+        box.setText("\n\n".join(pending))
+        box.setInformativeText(
+            "Reconcile automatically and score? Each candidate list is matched "
+            "to the scanned sheets exactly as on the Attendance stage, without "
+            "reviewing its exceptions: a candidate with an unresolved exception "
+            "(unknown or duplicate Roll No., absent with a script) is recorded as "
+            "'cannot be scored', with the reason. The choice is recorded against "
+            "your name."
+        )
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        accept = box.addButton(
+            "Reconcile automatically and score", QMessageBox.ButtonRole.AcceptRole
+        )
+        box.setDefaultButton(cancel)
+        box.exec()
+        return box.clickedButton() is accept
 
     def make_rosterless_workbooks(self) -> bool:
         """*Calculate Results* with the candidate list ignored: write the workbooks.

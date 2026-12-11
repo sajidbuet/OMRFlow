@@ -1345,11 +1345,48 @@ class TestTheBatchReconciledIsTheBatchMarked:
         assert new[:8] in results_page.batch_label.text()
         assert any(new[:8] in issue for issue in results_page.preflight())
 
+        asked: list[list[str]] = []
+
+        def decline(pending: list[str]) -> bool:
+            asked.append(pending)
+            return False
+
+        monkeypatch.setattr(results_page, "confirm_auto_reconcile", decline)
+        assert results_page.score_batch(candidates=None) is False
+        assert len(asked) == 1 and new[:8] in asked[0][0]
+        assert scoring_store.list_results(database, results_page.state.roster_ids[0], new) == ()
+
+        # Without a named operator the override is not offered: refused, with why.
+        results_page.set_reviewer("")
         warned: list[str] = []
         monkeypatch.setattr(QMessageBox, "warning", _capture(warned))
         assert results_page.score_batch(candidates=None) is False
         assert len(warned) == 1 and new[:8] in warned[0]
-        assert scoring_store.list_results(database, results_page.state.roster_ids[0], new) == ()
+
+    def test_calculate_can_reconcile_automatically_then_score(
+        self, qtbot, results_page: ResultsPage, project_session: ProjectSession, plan,
+        tmp_path: Path, monkeypatch,
+    ):
+        database = project_session.database
+        verified_key_for(database, plan)
+        new = add_batch(database, plan, tmp_path)
+        results_page.set_batch(new)
+        roster_id = results_page.state.roster_ids[0]
+        monkeypatch.setattr(results_page, "confirm_auto_reconcile", lambda _pending: True)
+
+        with qtbot.waitSignal(results_page.scored, timeout=15_000):
+            assert results_page.score_batch(candidates=None) is True
+        assert scoring_store.unreconciled_rosters(database, (roster_id,), new) == ()
+        assert scoring_store.list_results(database, roster_id, new) != ()
+        with database.session() as session:
+            from sqlalchemy import select
+
+            from omr_scanner.database.models import AuditEvent
+
+            actions = session.scalars(
+                select(AuditEvent.reviewer).where(AuditEvent.action == "auto_reconciled")
+            ).all()
+        assert actions == [OPERATOR]
 
     def test_a_batch_scanned_mid_session_is_reconciled_and_marked(
         self, qtbot, project_session: ProjectSession, template, prepared, plan,

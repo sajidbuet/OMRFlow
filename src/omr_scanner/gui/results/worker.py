@@ -70,9 +70,13 @@ class ScoringWorker(QThread):
         *,
         computed_by: str = "",
         candidates: tuple[str, ...] | None = None,
+        reconcile_first: bool = False,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
+        # The operator's *Reconcile automatically and score*: lists not yet
+        # reconciled against this batch are reconciled before marking.
+        self._reconcile_first = reconcile_first
         self._database = database
         self._roster_ids = roster_ids
         self._batch_id = batch_id
@@ -92,6 +96,11 @@ class ScoringWorker(QThread):
         roster_id: int | None = None
         try:
             counts = None
+            if self._reconcile_first:
+                scoring_store.reconcile_automatically(
+                    self._database, self._roster_ids, self._batch_id,
+                    operator=self._computed_by,
+                )
             for roster_id in self._roster_ids:
                 if self._cancelled:
                     break

@@ -930,6 +930,64 @@ def unreconciled_rosters(
     return tuple(found)
 
 
+def reconcile_automatically(
+    database: ProjectDatabase,
+    roster_ids: Sequence[int],
+    batch_id: str,
+    *,
+    operator: str,
+) -> tuple[int, ...]:
+    """Reconcile every list among ``roster_ids`` not yet reconciled against ``batch_id``.
+
+    The *Reconcile automatically and score* override on the Results stage:
+    the same reconciliation the Attendance stage runs, with the decisions
+    already recorded there (none, for a list never opened) - so every
+    exception it finds is left for the operator and the candidates it
+    concerns are recorded as "cannot be scored", with the reason, as always.
+    Audited against ``operator``, one ledger entry per list.
+
+    Returns:
+        The roster ids reconciled.
+
+    Raises:
+        ScoringError: No operator name.
+    """
+    from omr_scanner.database.models import AuditEvent
+    from omr_scanner.services import review_store
+
+    name = operator.strip()
+    if not name:
+        raise ScoringError(
+            "Automatic reconciliation needs an operator",
+            user_message=(
+                "Reconciling automatically is recorded against the person who chose "
+                "it. Set your name in File > Settings first."
+            ),
+        )
+    pending = unreconciled_rosters(database, roster_ids, batch_id)
+    if not pending:
+        return ()
+    review_store.sync_undefined_set_codes(database, batch_id, session_wide=True)
+    done: list[int] = []
+    for item in pending:
+        counts = reconciliation_store.reconcile_batch(database, item.roster_id, batch_id)
+        with database.session() as session:
+            session.add(
+                AuditEvent(
+                    occurred_at=datetime.now(UTC), batch_id=batch_id[:32], scan_id=0,
+                    conflict_id=0, entity_type="roster", entity_id=str(item.roster_id),
+                    action="auto_reconciled", reviewer=name,
+                    detail=(
+                        f"{item.label} reconciled automatically from the Results stage "
+                        f"(override); {counts.exceptions} reconciliation issue(s) found."
+                    ),
+                )
+            )
+        done.append(item.roster_id)
+    _LOGGER.info("Reconciled %d list(s) automatically for scoring", len(done))
+    return tuple(done)
+
+
 def inputs_for_candidate(
     data: BatchInputs, entry: ReconciliationEntry
 ) -> ScoringInputs:
