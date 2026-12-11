@@ -19,9 +19,33 @@ produced them, because that is how the work was sequenced and how
   are now sized once per fill (shared `gui/table_fill.bulk_fill`). Search
   waits for a pause in typing (Enter searches at once), and on Results it
   filters the rows already read instead of re-deriving every sheet.
+- **Reports:** the common candidate list's heading counts the project's sets
+  (it said "no sets defined"), its key column names each set's verified
+  revision, and its candidates column shows the list's size.
+- **Template:** the sheet opens fitted to the view; a fit made while the
+  stage was hidden (which left it at about 5%) is redone when it is shown.
+- **Answer Key:** the full-credit help no longer names Set A and Set B.
 
 ### Added
 
+- **Keyboard:** Ctrl+1 ... Ctrl+9 open the workflow stages, Ctrl+PgUp /
+  Ctrl+PgDn step to the previous / next stage, and **F1** (Help > Keyboard
+  Shortcuts) lists every shortcut. Stage and arrow tooltips show their keys.
+- **One status line.** Transient messages and the reviewer now sit in the
+  footer beside the version, project, developer credit, licence and Ready
+  indicator; nothing is dropped on a narrow window - the credit and licence
+  move to a second line.
+- **Empty views explain themselves.** An empty Resolve, Attendance or Results
+  table says why (no match for the search, nothing left to resolve, no
+  results yet) with a link to the obvious next step; the Scan and Calibrate
+  previews say what to add or select.
+- **Disabled buttons give the reason** in their tooltip (Scan, Calibrate,
+  Reports, the inspector's Apply).
+- **Accessibility:** filter and reason drop-downs have accessible names;
+  small buttons (Attendance count chips and footer, Borderline, Advanced
+  Diagnostics, View All, Answer Key set tiles) are at least 24 px tall; the
+  title-bar interface zoom reads **A-** / **A+** (View > Interface Larger /
+  Smaller) so it is not mistaken for zooming the sheet.
 - **Results: Marked sheet.** A *Marked sheet* tab beside the per-question
   table draws the selected candidate's score on their own straightened sheet:
   alignment markers boxed; right answers ringed green; wrong marks crossed in
