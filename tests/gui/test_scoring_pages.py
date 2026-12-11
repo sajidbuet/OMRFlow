@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 from datetime import UTC, datetime
 from fractions import Fraction
 from typing import TYPE_CHECKING
@@ -854,7 +855,8 @@ class TestPreflight:
     ):
         # A key is verified on the Answer Key stage, so the Results page must
         # not go on saying "none" until the project is reopened.
-        assert "Verified answer keys: none" in results_page.policy_label.text()
+        shown = re.sub(r"<[^>]+>", "", results_page.policy_label.text())
+        assert "Verified answer keys: none" in shown
         verified_key_for(project_session.database, plan)
         with qtbot.waitSignal(results_page.scored, timeout=15_000):
             results_page.score_batch()
