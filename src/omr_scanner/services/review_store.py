@@ -1440,6 +1440,92 @@ def accept_machine_value(
         return _project_provenance(session, row)
 
 
+OVERRIDE_REASON_TEXT = (
+    "Operator override: every open conflict of the scan session accepted as read"
+)
+"""What each conflict closed by :func:`accept_all_as_read` records as its reason."""
+
+
+def open_conflict_count(database: ProjectDatabase, batch_id: str) -> int:
+    """How many conflicts of the scan session ``batch_id`` belongs to are open or deferred."""
+    counts = count_conflicts(database, batch_id, session_wide=True)
+    return counts.open_count + counts.deferred
+
+
+def accept_all_as_read(
+    database: ProjectDatabase,
+    batch_id: str,
+    *,
+    reviewer: str,
+    note: str = "",
+) -> int:
+    """Operator override: accept the machine reading of **every** open conflict.
+
+    Session-wide (the scan session ``batch_id`` belongs to). Every open or
+    deferred conflict of an active sheet is resolved exactly as
+    :func:`accept_machine_value` would resolve it - its value is what the
+    machine read, its source becomes the named reviewer - each with its own
+    ledger entry giving :data:`OVERRIDE_REASON_TEXT` (and ``note``), so every
+    one of them can still be reopened or undone individually.
+
+    Sheets that could not be read at all (registration failed, unreadable
+    image) are resolved too: that answers their suggested rescan ("keep the
+    sheet as it is"), and they stay without a mark.
+
+    Returns:
+        How many conflicts were resolved.
+
+    Raises:
+        ReviewError: No reviewer name.
+    """
+    name = validate_reviewer(reviewer)
+    text_value = OVERRIDE_REASON_TEXT + (f" - {note.strip()}" if note.strip() else "")
+    scope = _batch_or_session(
+        database, batch_id, session_wide=True,
+        column=ReviewConflict.batch_id, scan=ReviewConflict.scan_id,
+    )
+    touched: list[int] = []
+    with database.session() as session:
+        rows = session.scalars(
+            _active_scans_only(
+                _resolution_only(
+                    select(ReviewConflict)
+                    .where(scope)
+                    .where(
+                        ReviewConflict.state.in_(
+                            (ConflictState.OPEN.value, ConflictState.DEFERRED.value)
+                        )
+                    )
+                    .order_by(ReviewConflict.conflict_id)
+                )
+            )
+        ).all()
+        moment = _now()
+        for row in rows:
+            previous = _project_provenance(session, row).value
+            _append_event(
+                session,
+                conflict=row,
+                action=ReviewAction.ACCEPTED,
+                reviewer=name,
+                previous_value=previous,
+                new_value=row.machine_value,
+                reason_code=ReasonCode.OTHER.value,
+                reason_text=text_value,
+            )
+            row.state = ConflictState.RESOLVED.value
+            row.updated_at = moment
+            touched.append(int(row.conflict_id))
+        session.flush()
+    _LOGGER.info("Override: %d open conflict(s) accepted as read by %s", len(touched), name)
+    if touched:
+        try:
+            _refresh_duplicates_for(database, touched)
+        except OMRScannerError:
+            _LOGGER.exception("Duplicate Student IDs could not be re-derived")
+    return len(touched)
+
+
 @_refreshes_duplicates(_first_conflict)
 def correct_value(
     database: ProjectDatabase,
@@ -3833,6 +3919,7 @@ def scan_source_path(database: ProjectDatabase, scan_id: int) -> str:
 
 __all__ = [
     "OVERRIDE_MARKER",
+    "OVERRIDE_REASON_TEXT",
     "REQUESTED_MARKER",
     "UNDO_SEARCH_LIMIT",
     "AuditRecord",
@@ -3843,6 +3930,7 @@ __all__ = [
     "ReviewError",
     "SheetUndo",
     "UndoTarget",
+    "accept_all_as_read",
     "accept_machine_value",
     "correct_field",
     "correct_value",
@@ -3857,6 +3945,7 @@ __all__ = [
     "last_decision",
     "last_resolved_sheet",
     "list_conflicts",
+    "open_conflict_count",
     "open_requested_conflict",
     "provenance_for",
     "provenance_for_scan",

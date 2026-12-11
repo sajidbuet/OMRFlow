@@ -348,6 +348,12 @@ the paper says otherwise. It lists sheets, not problems: nothing in it counts
 as unresolved, and unresolved navigation does not walk it."""
 
 REJECT_KEY = Qt.Key.Key_R
+
+ACCEPT_ALL_TOOLTIP = (
+    "Operator override: accept what the machine read for every open conflict of "
+    "this scan session, so it can be closed and results calculated without "
+    "reviewing each one. Recorded against your name; each can be reopened."
+)
 """The key that opens *Reject / Rescan* for the sheet being reviewed. Free on
 this page: digits choose values, ``B`` blank, ``D`` defer, ``E`` edit."""
 
@@ -1050,6 +1056,14 @@ class ResolvePage(WorkflowPage):
         )
         self.flag_button.clicked.connect(self.prompt_flag_current_sheet)
         toolbar.addWidget(self.flag_button)
+
+        # Operator override: settle every open conflict with what was read,
+        # so the session can close and results run without reviewing each.
+        self.accept_all_button = QPushButton(load_icon("circle-check"), "Accept All as Read...")
+        self.accept_all_button.setObjectName("acceptAllAsReadButton")
+        self.accept_all_button.setToolTip(ACCEPT_ALL_TOOLTIP)
+        self.accept_all_button.clicked.connect(self.prompt_accept_all_as_read)
+        toolbar.addWidget(self.accept_all_button)
 
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -4375,6 +4389,7 @@ class ResolvePage(WorkflowPage):
         self.flag_button.setEnabled(
             named and not operational and self._reject_target() is not None
         )
+        self.accept_all_button.setEnabled(named and self.state.batch_id is not None)
         if undo:
             self._refresh_undo_controls(named=named)
         self._refresh_reviewer_label()
@@ -4652,6 +4667,80 @@ class ResolvePage(WorkflowPage):
                 self.select_next_unresolved()
         self.lifecycle_changed.emit(scan_id)
         return True
+
+    # ------------------------------------------------------------------
+    # Override: accept every open conflict as read
+    # ------------------------------------------------------------------
+    def prompt_accept_all_as_read(self) -> bool:
+        """Confirm, then accept the machine reading of every open conflict.
+
+        Owns the confirmation; :meth:`accept_all_as_read` does the work and is
+        what a test drives.
+        """
+        database = self.database
+        if database is None or self.state.batch_id is None:
+            return False
+        if not self.state.reviewer:
+            QMessageBox.information(
+                self,
+                "Reviewer needed",
+                "Set your reviewer name in File > Settings. The override is "
+                "recorded against the person who made it.",
+            )
+            return False
+        count = review_store.open_conflict_count(database, self.state.batch_id)
+        if not count:
+            QMessageBox.information(
+                self, "Nothing to accept", "This scan session has no open conflicts."
+            )
+            return False
+        if not self.confirm_accept_all(count):
+            return False
+        return self.accept_all_as_read() > 0
+
+    def confirm_accept_all(self, count: int) -> bool:
+        """Ask before the override. Cancel is the default."""
+        box = QMessageBox(self)
+        box.setObjectName("acceptAllAsReadConfirmation")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Accept all as read")
+        box.setText(
+            f"Accept what the machine read for all {count} open conflict(s) of this "
+            "scan session, without reviewing them?"
+        )
+        box.setInformativeText(
+            "Each is resolved with its machine reading: an unclear or double-marked "
+            "answer is marked by the scoring rules, an unread or duplicate Roll No. "
+            "stays as read, and a sheet that could not be read at all is kept with "
+            "no mark. Every decision is recorded against your name and can be "
+            "reopened one by one."
+        )
+        cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+        accept = box.addButton(
+            f"Accept {count} as read", QMessageBox.ButtonRole.AcceptRole
+        )
+        box.setDefaultButton(cancel)
+        box.exec()
+        return box.clickedButton() is accept
+
+    def accept_all_as_read(self) -> int:
+        """Accept every open conflict of the session as read. Returns how many."""
+        database = self.database
+        if database is None or self.state.batch_id is None:
+            return 0
+        try:
+            count = review_store.accept_all_as_read(
+                database, self.state.batch_id, reviewer=self.state.reviewer
+            )
+        except OMRScannerError as exc:
+            report_error(self, exc, context="Accept all as read")
+            return 0
+        self.close_field_editor()
+        self.clear_pending()
+        self.refresh_queue()
+        # Like a rejection, it changes what every later stage reads.
+        self.lifecycle_changed.emit(0)
+        return count
 
     def prompt_flag_current_sheet(self) -> bool:
         """Ask what to note about the sheet on screen, then record it.

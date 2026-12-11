@@ -1028,3 +1028,54 @@ class TestOriginalScansAreUntouched:
         )
 
         assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+
+
+# ----------------------------------------------------------------------
+# Operator override - every open conflict accepted as read
+# ----------------------------------------------------------------------
+class TestAcceptAllAsRead:
+    @pytest.fixture
+    def prepared(self, database, template, make_scan, scans_dir):
+        double = sheet_marks()
+        double["roll_number"] = {**double["roll_number"], 0: ["1", "7"]}
+        corrupt = scans_dir / "corrupt.png"
+        corrupt.write_bytes(b"not an image at all")
+        paths = [
+            make_scan("dup_one.png", sheet_marks("170501")),
+            make_scan("dup_two.png", sheet_marks("170501")),
+            make_scan("double_id.png", double),
+            corrupt,
+        ]
+        return run_and_detect(database, template, paths)
+
+    def test_every_open_conflict_is_resolved_with_its_machine_value(
+        self, database, prepared
+    ):
+        batch_id = prepared
+        before = review_store.open_conflict_count(database, batch_id)
+        assert before >= 3
+        machine = {
+            item.conflict_id: item.observation.value
+            for item in review_store.list_conflicts(database, batch_id)
+        }
+
+        assert review_store.accept_all_as_read(database, batch_id, reviewer=REVIEWER) == before
+        assert review_store.open_conflict_count(database, batch_id) == 0
+        for item in review_store.list_conflicts(database, batch_id):
+            if item.conflict_id not in machine:
+                continue
+            assert item.state is ConflictState.RESOLVED
+            provenance = review_store.provenance_for(database, item.conflict_id)
+            assert provenance.value == machine[item.conflict_id]
+            (event,) = [
+                record
+                for record in review_store.history_for(database, item.conflict_id)
+                if record.action is ReviewAction.ACCEPTED
+            ]
+            assert event.reviewer == REVIEWER
+            assert review_store.OVERRIDE_REASON_TEXT in event.reason_text
+
+    def test_a_reviewer_is_required(self, database, prepared):
+        with pytest.raises(review_store.ReviewError):
+            review_store.accept_all_as_read(database, prepared, reviewer=" ")
+        assert review_store.open_conflict_count(database, prepared) > 0
