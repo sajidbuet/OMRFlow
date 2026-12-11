@@ -784,7 +784,12 @@ class RegisteredCandidate(Base):
         String(10), nullable=False, default="unknown"
     )
     imported_value: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    room: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    room: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", deferred=True
+    )
+    """Deferred: a project opened read-only below schema 18 has no such column,
+    so entity loads leave it out; read it through
+    :func:`omr_scanner.services.reconciliation_store.candidate_rooms`."""
 
     def __repr__(self) -> str:
         """Return a debugging representation. Deliberately names no candidate."""

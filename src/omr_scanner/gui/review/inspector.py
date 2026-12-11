@@ -171,7 +171,15 @@ class ScriptInspector(QWidget):
             reading.setTextFormat(Qt.TextFormat.RichText)
             edit = QLineEdit()
             edit.setObjectName(f"inspector{name}Edit")
-            edit.setPlaceholderText("Correct value")
+            edit.setPlaceholderText(
+                "Type the correct Student ID"
+                if kind is FieldKind.IDENTIFIER
+                else "Type the correct set"
+            )
+            edit.setToolTip(
+                "Type the value written on the paper, then press Enter or Apply. "
+                "The machine's reading is kept in the history."
+            )
             edit.textChanged.connect(lambda _text, k=kind: self._refresh_preview(k))
             edit.returnPressed.connect(lambda k=kind: self.apply_correction(k))
             apply = QPushButton("Apply")
@@ -516,6 +524,21 @@ class ScriptInspector(QWidget):
     def editor(self, kind: FieldKind) -> QLineEdit:
         """The correction box for one field, for a test or a shortcut."""
         return self._editors[kind][1]
+
+    def offer_value(self, kind: FieldKind, value: str, *, focus: bool = True) -> None:
+        """Put a suggested value in a correction box and focus it.
+
+        Nothing is stored: the operator checks the scan and presses Apply (or
+        Enter), or types over the selected suggestion.
+        """
+        edit = self.editor(kind)
+        if not edit.isEnabled():
+            return
+        if value:
+            edit.setText(value)  # updates the preview and the Apply button
+        if focus:
+            edit.setFocus(Qt.FocusReason.OtherFocusReason)
+            edit.selectAll()
 
     def apply_button(self, kind: FieldKind) -> QPushButton:
         """The Apply button for one field."""

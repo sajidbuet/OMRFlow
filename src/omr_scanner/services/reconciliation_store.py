@@ -44,7 +44,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import ColumnElement, and_, delete, func, select
+from sqlalchemy import ColumnElement, and_, delete, func, select, text
 
 from omr_scanner.database.models import (
     AuditEvent,
@@ -553,6 +553,27 @@ def set_active_roster(database: ProjectDatabase, roster_id: int) -> None:
     _LOGGER.info("Active candidate roster changed: roster=%d", roster_id)
 
 
+def _has_room_column(session: Session) -> bool:
+    """Whether ``registered_candidate.room`` exists (schema 18 and later).
+
+    A project opened read-only is never migrated, so an older one lacks it.
+    """
+    columns = session.execute(text("PRAGMA table_info(registered_candidate)")).all()
+    return any(column[1] == "room" for column in columns)
+
+
+def candidate_rooms(session: Session, roster_id: int) -> dict[int, str]:
+    """Each candidate row's room, by ``candidate_row_id``; empty when none."""
+    if not _has_room_column(session):
+        return {}
+    rows = session.execute(
+        select(RegisteredCandidate.candidate_row_id, RegisteredCandidate.room).where(
+            RegisteredCandidate.roster_id == roster_id, RegisteredCandidate.room != ""
+        )
+    ).all()
+    return {int(row_id): str(room) for row_id, room in rows}
+
+
 def roster_candidates(
     database: ProjectDatabase, roster_id: int
 ) -> tuple[CandidateRecord, ...]:
@@ -563,6 +584,7 @@ def roster_candidates(
             .where(RegisteredCandidate.roster_id == roster_id)
             .order_by(RegisteredCandidate.row_order)
         ).all()
+        rooms = candidate_rooms(session, roster_id)
         return tuple(
             CandidateRecord(
                 candidate_id=row.candidate_id,
@@ -570,7 +592,7 @@ def roster_candidates(
                 source_row=row.source_row,
                 imported_attendance=AttendanceState(row.imported_attendance),
                 imported_value=row.imported_value,
-                room=row.room,
+                room=rooms.get(row.candidate_row_id, ""),
             )
             for row in rows
         )
@@ -598,6 +620,7 @@ def find_candidates(
         rows = session.scalars(
             statement.order_by(RegisteredCandidate.row_order).limit(limit)
         ).all()
+        rooms = candidate_rooms(session, roster_id)
         return tuple(
             CandidateRecord(
                 candidate_id=row.candidate_id,
@@ -605,7 +628,7 @@ def find_candidates(
                 source_row=row.source_row,
                 imported_attendance=AttendanceState(row.imported_attendance),
                 imported_value=row.imported_value,
-                room=row.room,
+                room=rooms.get(row.candidate_row_id, ""),
             )
             for row in rows
         )
@@ -1568,9 +1591,12 @@ def list_entries(
                 )
             ).all()
         }
+        rooms = candidate_rooms(session, roster_id)
         ineligible = _ineligible_among(session, [link.scan_id for link in links])
         return tuple(
-            _to_entry(row, by_entry.get(row.entry_id, ()), candidates, ineligible)
+            _to_entry(
+                row, by_entry.get(row.entry_id, ()), candidates, ineligible, rooms
+            )
             for row in rows
         )
 
@@ -1687,7 +1713,8 @@ def get_entry(
             ).all()
         }
         ineligible = _ineligible_among(session, [link.scan_id for link in links])
-        return _to_entry(row, links, candidates, ineligible)
+        rooms = candidate_rooms(session, row.roster_id)
+        return _to_entry(row, links, candidates, ineligible, rooms)
 
 
 def _to_entry(
@@ -1695,6 +1722,7 @@ def _to_entry(
     links: Sequence[ReconciliationScript],
     candidates: dict[int, RegisteredCandidate],
     ineligible: dict[int, LifecycleState] | None = None,
+    rooms: dict[int, str] | None = None,
 ) -> ReconciliationEntry:
     """Convert stored rows into a detached domain entry."""
     candidate = None
@@ -1706,7 +1734,7 @@ def _to_entry(
             source_row=source.source_row,
             imported_attendance=AttendanceState(source.imported_attendance),
             imported_value=source.imported_value,
-            room=source.room,
+            room=(rooms or {}).get(source.candidate_row_id, ""),
         )
     issues = frozenset(
         ReconciliationIssue(item) for item in row.issues.split(",") if item

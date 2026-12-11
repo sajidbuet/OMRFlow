@@ -108,7 +108,7 @@ from omr_scanner.domain.reconciliation import (
     ReconciliationStatus,
     ResolutionState,
 )
-from omr_scanner.domain.review import ReasonCode
+from omr_scanner.domain.review import FieldKind, ReasonCode
 from omr_scanner.domain.scan_lifecycle import (
     EXCLUSION_REASONS,
     STATE_EXPLANATIONS,
@@ -251,6 +251,16 @@ UNASSIGNED_ROSTER_TEXT = (
     "has deliberately not been attached to any set - choose which set it "
     "belongs to, or import a fresh list for each set."
 )
+
+_ID_SUSPECT: frozenset[ReconciliationStatus] = frozenset(
+    {
+        ReconciliationStatus.ABSENT_WITH_SCRIPT,
+        ReconciliationStatus.UNKNOWN_ID,
+        ReconciliationStatus.UNRESOLVED_CANDIDATE_ID,
+    }
+)
+"""Rows whose script most likely carries a wrong Student ID: selecting one
+opens the scan with the Student ID box ready."""
 
 UNRECOGNISED: tuple[ReconciliationStatus, ...] = (
     ReconciliationStatus.UNKNOWN_ID,
@@ -497,6 +507,9 @@ class AttendancePage(WorkflowPage):
         self._worker: ReconcileWorker | None = None
         self._workers: list[ReconcileWorker] = []
         self._after_correction: tuple[str, int, int] | None = None
+        self._offer_id: str | None = None
+        """A Student ID to put in the inspector's box once the scan loads -
+        ``""`` focuses the box without a suggestion, ``None`` does nothing."""
         """``(candidate_id, row, scan_id)`` of the entry an inspector correction
         was made from, while the reconciliation it triggered is running."""
         # Set while an import redraws before its reconciliation finishes.
@@ -2554,6 +2567,21 @@ class AttendancePage(WorkflowPage):
         else:
             leads = ()
         self._show_leads(entry, leads)
+        self._offer_id = None
+        if (
+            not keep_inspector
+            and entry.status in _ID_SUSPECT
+            and ReconciliationIssue.DUPLICATE_SCRIPT not in entry.issues
+            and self.scripts_list.count()
+        ):
+            # Most likely a misread or miswritten Student ID: open the scan
+            # with its ID box at once, offering the closest expected-present
+            # candidate when one stands out. Nothing is stored until Apply.
+            top = next((lead for lead in leads if lead.scan_id is None), None)
+            self._offer_id = (
+                top.candidate_id if top is not None and not top.tied else ""
+            )
+            self.inspect_selected_script()
         self.inspector.set_reason_context(
             f"Made from the Attendance stage while investigating "
             f"{entry.candidate_id or 'an unread ID'} ({entry.status.label})."
@@ -3159,6 +3187,15 @@ class AttendancePage(WorkflowPage):
     def _show_loaded_scan(self) -> None:
         """Scroll the freshly loaded scan into view in the detail pane."""
         self.detail_scroll.ensureWidgetVisible(self.inspector.view_tabs, 0, 0)
+        offer, self._offer_id = self._offer_id, None
+        if offer is not None:
+            box = self.inspector.editor(FieldKind.IDENTIFIER)
+            # Focus moves to the box only if the operator is not stepping
+            # through the table with the keyboard.
+            self.inspector.offer_value(
+                FieldKind.IDENTIFIER, offer, focus=not self.table.hasFocus()
+            )
+            self.detail_scroll.ensureWidgetVisible(box, 0, 0)
 
     def _on_script_corrected(self, scan_id: int) -> None:
         """A Student ID or set code was corrected: reconcile again, keep our place."""

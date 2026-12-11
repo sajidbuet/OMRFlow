@@ -846,3 +846,27 @@ class TestTheDividerIsRemembered:
             assert attendance.split_ratio() == pytest.approx(0.45, abs=0.03)
         finally:
             reopened.close()
+
+
+class TestTheStudentIdBoxIsReadyAtOnce:
+    def test_selecting_absent_but_script_found_opens_the_scan_and_offers_an_id(
+        self, qtbot, page: AttendancePage
+    ):
+        with qtbot.waitSignal(page.inspector.loaded, timeout=TIMEOUT_MS):
+            select(page, "170504")
+        box = page.inspector.editor(FieldKind.IDENTIFIER)
+        assert page.inspector.scan_id is not None
+        assert box.isEnabled()
+        # 170503 and 170505 are equally close, so no ID is guessed.
+        assert box.text() == "170504"
+        page.inspector.offer_value(FieldKind.IDENTIFIER, "170503", focus=False)
+        assert box.text() == "170503"
+        assert page.inspector.apply_button(FieldKind.IDENTIFIER).isEnabled()
+        # Offered, not stored.
+        assert page.inspector.effective_value(FieldKind.IDENTIFIER) == "170504"
+        assert status_of(page, "170504") is ReconciliationStatus.ABSENT_WITH_SCRIPT
+
+    def test_a_matched_row_does_not_open_the_scan(self, page: AttendancePage):
+        page.status_filter.setCurrentIndex(0)  # Everything
+        select(page, "170501")
+        assert page.inspector.scan_id is None

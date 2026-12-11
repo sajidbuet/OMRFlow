@@ -19,6 +19,10 @@ produced them, because that is how the work was sequenced and how
   from another worksheet of the same file listing Roll No. and Room (for
   example *Candidates*). Schema 18 adds `registered_candidate.room`; lists
   imported earlier show no room until re-imported.
+- **Attendance: Student ID box ready at once.** Selecting an *Absent but
+  script found*, unknown-ID or unread-ID row opens its scan with the Student
+  ID box below it; when one expected-present candidate is clearly the closest
+  ID it is offered in the box. Nothing is stored until Apply (or Enter).
 - **Attendance table:** a *Room* column, and every column sorts on a click of
   its heading (again to reverse); numbers sort numerically.
 - **Candidate list** setting in *File > Project Configuration*, stored per
