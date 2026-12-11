@@ -491,7 +491,8 @@ class ReportsPage(WorkflowPage):
         """Assemble one row per defined set, then per uncovered legacy code.
 
         An examination with a common candidate list has one row (the combined
-        result); one that ignores its list has one row (every scanned sheet).
+        result); one that ignores its list has two (every scanned sheet per set,
+        and every set combined into a single merit list).
         """
         mode = roster_mode.roster_mode(database)
         if mode is roster_mode.RosterMode.NONE:
@@ -503,7 +504,15 @@ class ReportsPage(WorkflowPage):
                         "one workbook per set"
                     ),
                     rosterless=True,
-                )
+                ),
+                SetRow(
+                    set_id="", set_code=rosterless_results.COMBINED_CODE,
+                    description=(
+                        "Candidate list ignored - every set combined into one "
+                        "workbook with a single merit list"
+                    ),
+                    rosterless=True,
+                ),
             ]
         if mode is roster_mode.RosterMode.COMMON:
             return [self._common_row(database)]
@@ -1202,7 +1211,8 @@ class ReportsPage(WorkflowPage):
         # legacy job; a run made entirely of defined sets resolves each set's
         # roster for itself.
         if self.state.roster_id is None and any(
-            not job.set_id and job.set_code != rosterless_results.REPORT_CODE for job in jobs
+            not job.set_id and job.set_code not in rosterless_results.ROSTERLESS_CODES
+            for job in jobs
         ):
             return False
         from omr_scanner.reporting.pdf import detect_exporter

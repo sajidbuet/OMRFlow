@@ -51,8 +51,9 @@ def test_ignored_list_gives_one_row_that_generates_every_sheet(
         project_session.database, roster_mode.RosterMode.NONE, set_by=OPERATOR
     )
     reports_page.refresh_table()
-    (row,) = reports_page.state.sets
+    row, combined = reports_page.state.sets
     assert row.rosterless and row.set_code == rosterless_results.REPORT_CODE
+    assert combined.rosterless and combined.set_code == rosterless_results.COMBINED_CODE
     reports_page.set_table.selectRow(0)
     assert reports_page.generate_xlsx_button.isEnabled()
     assert not reports_page.generate_pdf_button.isEnabled()
@@ -102,6 +103,37 @@ def test_results_stage_points_to_reports_when_the_list_is_ignored(
     qtbot.addWidget(page)
     page.on_project_changed(project_session)
     assert page.preflight() == (ROSTER_IGNORED_TEXT,)
+
+
+def test_calculate_results_writes_the_workbooks_when_the_list_is_ignored(
+    qtbot, monkeypatch, project_session: ProjectSession, template, prepared
+) -> None:
+    from PySide6.QtGui import QDesktopServices
+
+    from omr_scanner.gui.pages.catalog import WORKFLOW_PAGES
+    from omr_scanner.gui.results.page import ResultsPage
+
+    opened: list[object] = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url))
+    roster_mode.set_roster_mode(
+        project_session.database, roster_mode.RosterMode.NONE, set_by=OPERATOR
+    )
+    spec = next(item for item in WORKFLOW_PAGES if item.key == "results")
+    page = ResultsPage(spec)
+    qtbot.addWidget(page)
+    page.on_project_changed(project_session)
+    page.set_template(template)
+    assert page.score_button.isEnabled()
+
+    with qtbot.waitSignal(page.scored, timeout=15_000):
+        page.score_button.click()
+    names = sorted(
+        path.name for path in project_session.project.layout.exports_dir.glob("*.xlsx")
+    )
+    assert any(rosterless_results.COMBINED_CODE in name for name in names), names
+    assert len(names) >= 2
+    assert opened
+    assert "Saved" in page.summary_label.text()
 
 
 def test_common_list_gives_one_combined_row(

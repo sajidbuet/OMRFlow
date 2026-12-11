@@ -61,6 +61,11 @@ from omr_scanner.domain.scoring import (
 from omr_scanner.errors import OMRScannerError
 from omr_scanner.gui.icons import load_icon
 from omr_scanner.gui.pages.base_page import WorkflowPage
+from omr_scanner.gui.reports.worker import (
+    ReportGenerationWorker,
+    ReportJob,
+    ReportRunResult,
+)
 from omr_scanner.gui.results.dashboard import DashboardInputs, ResultsDashboard
 from omr_scanner.gui.results.policy_dialog import ScoringPolicyDialog
 from omr_scanner.gui.results.worker import ScoringResult, ScoringWorker
@@ -72,6 +77,7 @@ from omr_scanner.services import (
     report_store,
     result_analytics,
     roster_mode,
+    rosterless_results,
     scan_lifecycle,
     scan_sessions,
     scoring,
@@ -128,7 +134,9 @@ _FILTERS: tuple[tuple[str, tuple[ResultStatus, ...], bool], ...] = (
 
 ROSTER_IGNORED_TEXT = (
     "This examination ignores the candidate list (File > Project Configuration). "
-    "Results for every scanned sheet are prepared on the Reports stage."
+    "Calculate Results writes a result workbook for every scanned sheet - one per "
+    "set, and every set combined into a single merit list - into the project's "
+    "exports folder."
 )
 
 @dataclass
@@ -181,7 +189,7 @@ class ResultsPage(WorkflowPage):
         super().__init__(spec, parent, expand=True, show_summary=False, compact=True)
         self.state = ResultsPageState()
         self._worker: ScoringWorker | None = None
-        self._workers: list[ScoringWorker] = []
+        self._workers: list[ScoringWorker | ReportGenerationWorker] = []
         self._closing = False
 
         # The existing stage, unchanged, is the first tab; the analytics
@@ -633,6 +641,8 @@ class ResultsPage(WorkflowPage):
         ``checked`` bool) can ever be taken for a candidate list.
         """
         database = self.database
+        if database is not None and roster_mode.is_ignored(database):
+            return self.make_rosterless_workbooks()
         if database is not None:
             self.state.roster_ids = scoring_store.scoring_rosters(database)
         if (
@@ -689,6 +699,82 @@ class ResultsPage(WorkflowPage):
         self._workers.append(worker)
         worker.start()
         return True
+
+    def make_rosterless_workbooks(self) -> bool:
+        """*Calculate Results* with the candidate list ignored: write the workbooks.
+
+        Every scanned sheet is marked and written - one workbook per set, and
+        every set combined into one with a single merit list - into the
+        project's exports folder, which is opened when the run finishes. The
+        same generation the Reports stage's ALL-SHEETS rows run.
+        """
+        database, project = self.database, self.state.session
+        if (
+            database is None
+            or project is None
+            or self.state.batch_id is None
+            or self.state.template is None
+        ):
+            QMessageBox.information(
+                self,
+                "Not ready",
+                "Results need a processed scan session and the template it was read with.",
+            )
+            return False
+        from omr_scanner.reporting.pdf import detect_exporter
+
+        self.score_button.setEnabled(False)
+        self.progress.setVisible(True)
+        self.progress.setRange(0, 0)
+        worker = ReportGenerationWorker(
+            database, None, self.state.batch_id, self.state.template,
+            [
+                ReportJob(rosterless_results.REPORT_CODE, "xlsx"),
+                ReportJob(rosterless_results.COMBINED_CODE, "xlsx"),
+            ],
+            project_name=project.name, exam_name=project.exam_name,
+            output_dir=project.project.layout.exports_dir,
+            pdf_exporter=detect_exporter(),  # unused: these jobs are XLSX only
+            computed_by=self.state.reviewer, final=True, parent=self,
+        )
+        worker.ready.connect(self._on_workbooks_made)
+        self._workers = [item for item in self._workers if item.isRunning()]
+        self._workers.append(worker)
+        worker.start()
+        return True
+
+    def _on_workbooks_made(self, result: ReportRunResult) -> None:
+        """Say what was written (as text, never a modal box) and open the folder."""
+        if self._closing:
+            return
+        self.progress.setVisible(False)
+        self._update_enabled()
+        lines = []
+        if result.error:
+            lines.append(
+                "<span style='color:#a4262c'><b>Result preparation failed:</b> "
+                f"{html.escape(result.error)}</span>"
+            )
+        folder = None
+        for outcome in result.outcomes:
+            if outcome.ok and outcome.output_path is not None:
+                folder = outcome.output_path.parent
+                lines.append(f"Saved {html.escape(outcome.output_path.name)}")
+            else:
+                reason = outcome.warnings[0] if outcome.warnings else outcome.status
+                lines.append(
+                    f"<span style='color:#a4262c'>{html.escape(outcome.set_code)}: "
+                    f"{html.escape(reason)}</span>"
+                )
+        if folder is not None:
+            lines.append(f"In {html.escape(str(folder))}")
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+        self.summary_label.setText("<br>".join(lines) or "Nothing was written.")
+        if result.ok:
+            self.scored.emit()
 
     def _on_progress(self, done: int, total: int) -> None:
         """Show how far a run has got."""
@@ -1150,6 +1236,16 @@ class ResultsPage(WorkflowPage):
             and self.state.batch_id is not None
             and self.state.template is not None
         )
+        if database is not None and roster_mode.is_ignored(database):
+            # No candidate list: Calculate Results writes the workbooks of
+            # every scanned sheet (make_rosterless_workbooks).
+            ready = self.state.batch_id is not None and self.state.template is not None
+            self.configure_button.setEnabled(True)
+            self.check_button.setEnabled(True)
+            self.score_button.setEnabled(ready)
+            self.rescore_button.setEnabled(False)
+            self.review_button.setEnabled(False)
+            return
         selected = self.selected_result()
         self.configure_button.setEnabled(database is not None)
         self.check_button.setEnabled(ready)

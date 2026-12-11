@@ -161,7 +161,7 @@ class ReportGenerationWorker(QThread):
         """
         from omr_scanner.services import report_store, rosterless_results
 
-        if job.set_code == rosterless_results.REPORT_CODE and not job.set_id:
+        if job.set_code in rosterless_results.ROSTERLESS_CODES and not job.set_id:
             if job.kind != "xlsx":
                 return (
                     report_store.GenerationOutcome(
@@ -176,6 +176,7 @@ class ReportGenerationWorker(QThread):
                 output_dir=self._output_dir, computed_by=self._computed_by,
                 output_label=self._output_label,
                 should_cancel=lambda: self._cancelled,
+                combine_sets=job.set_code == rosterless_results.COMBINED_CODE,
             )
 
         if job.kind == "xlsx" and job.set_id:

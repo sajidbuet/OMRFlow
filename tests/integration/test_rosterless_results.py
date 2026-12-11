@@ -340,3 +340,42 @@ def test_expelling_needs_an_identity_when_the_roll_was_not_read(qtbot) -> None:
     dialog._accept_if_valid()
     assert dialog.result() == 1
     assert dialog.values()[2] == "1005"
+
+
+def test_every_set_combined_into_one_merit_list(exam, tmp_path: Path) -> None:
+    from omr_scanner.domain.scan_lifecycle import RejectionReason
+    from omr_scanner.services import scan_lifecycle
+
+    session, template, batch_id = exam
+    scan_lifecycle.exclude_scan(
+        session.database, _scan_id(session, batch_id, 1),  # Roll 1002, Set A
+        reviewer=OPERATOR, reason=RejectionReason.EXPELLED,
+    )
+    (outcome,) = rosterless_results.generate(
+        session.database, batch_id, template, project_name="Rosterless",
+        exam_name="Quiz 1", output_dir=tmp_path / "exports", computed_by=OPERATOR,
+        combine_sets=True,
+    )
+    assert outcome.ok and outcome.set_code == rosterless_results.COMBINED_CODE
+    workbook = openpyxl.load_workbook(outcome.output_path)
+    try:
+        sheet = workbook[rosterless_results.RESULT_SHEET_NAME]
+        assert [cell.value for cell in sheet[4]][:7] == list(rosterless_results.COMBINED_HEADERS)
+        rows = {
+            sheet.cell(row=row, column=2).value: (
+                sheet.cell(row=row, column=3).value, sheet.cell(row=row, column=4).value
+            )
+            for row in range(5, 5 + len(SHEETS))
+        }
+        assert rows["1002"] == ("A", rosterless_results.EXPELLED_TEXT)
+        assert rows["1001"][0] == "A" and rows["1004"][0] == "B"
+        merit = workbook[rosterless_results.MERIT_SHEET_NAME]
+        sets = {merit.cell(row=row, column=3).value for row in range(5, 10)}
+        assert {"A", "B"} <= sets  # one merit list across the sets
+        marks = [merit.cell(row=row, column=4).value for row in range(5, 10)]
+        assert marks == sorted(marks, reverse=True)
+        assert "1002" not in {merit.cell(row=row, column=2).value for row in range(5, 10)}
+        assert "Answer Key - Set A" in workbook.sheetnames
+        assert "Answer Key - Set B" in workbook.sheetnames
+    finally:
+        workbook.close()

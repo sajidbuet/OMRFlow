@@ -63,13 +63,19 @@ _LOGGER = logging.getLogger(__name__)
 
 REPORT_CODE = "ALL-SHEETS"
 """The Reports stage's row (and job) code for this kind of result."""
+COMBINED_CODE = "ALL-SETS-MERIT"
+"""The Reports stage's row (and job) code for every set combined into one
+workbook with a single merit list."""
+EXPELLED_TEXT = "EXPELLED"
+ROSTERLESS_CODES = frozenset({REPORT_CODE, COMBINED_CODE})
+"""Every Reports-stage code generated without a candidate list."""
 UNREAD_ROLL_PREFIX = "UNREAD-"
 UNKNOWN_SET_CODE = "Unknown"
 RESULT_SHEET_NAME = "Rollwise"
 MERIT_SHEET_NAME = "meritwise"
 HEADERS = ("Sl.No.", "Roll No.", "Marks", "Merit", "Remarks", "Scan File")
-_MARKS_COLUMN = 3
-_MERIT_COLUMN = 4
+COMBINED_HEADERS = ("Sl.No.", "Roll No.", "Set", "Marks", "Merit", "Remarks", "Scan File")
+"""The combined workbook's columns: every set, one merit list."""
 _HEADER_ROW = 4
 _MARK_FORMAT = "0.00"
 _CHUNK = 500
@@ -91,6 +97,9 @@ class SheetResult:
     breakdown: ScoreBreakdown | None = None
     order: tuple[int, int] = (0, 0)
     """``(batch position in the session, sheet position in its batch)``."""
+    expelled: bool = False
+    """The candidate was expelled (sheet excluded as *Candidate expelled*):
+    listed with ``EXPELLED`` instead of a mark, and no merit."""
 
     @property
     def remarks(self) -> str:
@@ -122,6 +131,10 @@ class RosterlessResults:
                 if item.set_code and same_set(item.set_code, set_code)
             ]
         return tuple(sorted(chosen, key=_roll_order))
+
+    def all_sheets(self) -> tuple[SheetResult, ...]:
+        """Every sheet of every set, in Roll No. order (unread Roll Nos. last)."""
+        return tuple(sorted(self.sheets, key=_roll_order))
 
     @property
     def scored_count(self) -> int:
@@ -211,40 +224,83 @@ def compute(database: ProjectDatabase, batch_id: str, template: OmrTemplate) -> 
                 breakdown=outcome.breakdown, order=order,
             )
         )
+    sheets.extend(_expelled_sheets(database, population))
     by_code = {code: keys[code] for code in keys}
     return RosterlessResults(sheets=tuple(sheets), keys=by_code, policy=policy)
+
+
+def _expelled_sheets(
+    database: ProjectDatabase, population: session_population.SessionPopulation
+) -> list[SheetResult]:
+    """The session's sheets excluded as *Candidate expelled*, listed as such."""
+    from omr_scanner.domain.scan_lifecycle import LifecycleState, RejectionReason
+    from omr_scanner.services import scan_lifecycle
+
+    found: list[SheetResult] = []
+    for case in scan_lifecycle.session_cases(database, population).values():
+        if case.state is not LifecycleState.EXCLUDED or case.reason is not RejectionReason.EXPELLED:
+            continue
+        roll = case.identity or f"{UNREAD_ROLL_PREFIX}{case.scan_id}"
+        found.append(
+            SheetResult(
+                scan_id=case.scan_id, file_name=case.source_name, roll=roll,
+                roll_note="Candidate expelled - script cancelled",
+                set_code=case.set_code, status=ResultStatus.BLOCKED, expelled=True,
+            )
+        )
+    return found
 
 
 # ----------------------------------------------------------------------
 # The workbook
 # ----------------------------------------------------------------------
-def _write_table(sheet: object, rows: Sequence[SheetResult], title: str, subtitle: str) -> None:
+def _write_table(
+    sheet: object,
+    rows: Sequence[SheetResult],
+    title: str,
+    subtitle: str,
+    *,
+    with_set: bool = False,
+) -> None:
+    """One table: per set (:data:`HEADERS`), or every set (:data:`COMBINED_HEADERS`)."""
+    from omr_scanner.domain.reporting import ABSENT_RANK_DISPLAY
     from omr_scanner.reporting.excel import _bold_font
 
+    headers = COMBINED_HEADERS if with_set else HEADERS
+    shift = 1 if with_set else 0
+    marks_column, merit_column = 3 + shift, 4 + shift
     ws = sheet
     ws.cell(row=1, column=1, value=safe_cell_text(title)).font = _bold_font(size=13)  # type: ignore[attr-defined]
     ws.cell(row=2, column=1, value=safe_cell_text(subtitle))  # type: ignore[attr-defined]
-    for column, header in enumerate(HEADERS, start=1):
+    for column, header in enumerate(headers, start=1):
         ws.cell(row=_HEADER_ROW, column=column, value=header).font = _bold_font()  # type: ignore[attr-defined]
     first = _HEADER_ROW + 1
     last = max(first, _HEADER_ROW + len(rows))
-    marks_letter = column_letter(_MARKS_COLUMN)
+    marks_letter = column_letter(marks_column)
     for offset, item in enumerate(rows):
         row = first + offset
         ws.cell(row=row, column=1, value=offset + 1)  # type: ignore[attr-defined]
         ws.cell(row=row, column=2, value=safe_cell_text(item.roll))  # type: ignore[attr-defined]
-        if item.score is not None:
-            cell = ws.cell(row=row, column=_MARKS_COLUMN, value=float(item.score))  # type: ignore[attr-defined]
-            cell.number_format = _MARK_FORMAT
-        ws.cell(  # type: ignore[attr-defined]
-            row=row, column=_MERIT_COLUMN,
-            value=rank_formula(
-                marks_column=marks_letter, first_data_row=first, last_data_row=last, row=row
-            ),
-        )
-        ws.cell(row=row, column=5, value=safe_cell_text(item.remarks))  # type: ignore[attr-defined]
-        ws.cell(row=row, column=6, value=safe_cell_text(item.file_name))  # type: ignore[attr-defined]
-    for column, width in zip(range(1, 7), (8, 16, 10, 10, 60, 32), strict=True):
+        if with_set:
+            ws.cell(row=row, column=3, value=safe_cell_text(item.set_code or "-"))  # type: ignore[attr-defined]
+        if item.expelled:
+            ws.cell(row=row, column=marks_column, value=EXPELLED_TEXT)  # type: ignore[attr-defined]
+            ws.cell(row=row, column=merit_column, value=ABSENT_RANK_DISPLAY)  # type: ignore[attr-defined]
+        else:
+            if item.score is not None:
+                cell = ws.cell(row=row, column=marks_column, value=float(item.score))  # type: ignore[attr-defined]
+                cell.number_format = _MARK_FORMAT
+            ws.cell(  # type: ignore[attr-defined]
+                row=row, column=merit_column,
+                value=rank_formula(
+                    marks_column=marks_letter, first_data_row=first, last_data_row=last,
+                    row=row,
+                ),
+            )
+        ws.cell(row=row, column=5 + shift, value=safe_cell_text(item.remarks))  # type: ignore[attr-defined]
+        ws.cell(row=row, column=6 + shift, value=safe_cell_text(item.file_name))  # type: ignore[attr-defined]
+    widths = (8, 16, 8, 10, 10, 60, 32) if with_set else (8, 16, 10, 10, 60, 32)
+    for column, width in enumerate(widths, start=1):
         ws.column_dimensions[column_letter(column)].width = width  # type: ignore[attr-defined]
     ws.freeze_panes = ws.cell(row=first, column=1)  # type: ignore[attr-defined]
 
@@ -266,7 +322,13 @@ def _write_workbook(
 
     from omr_scanner.reporting.excel import force_recalculation_on_load
 
-    label = f"Set {set_code}" if set_code != UNKNOWN_SET_CODE else "Sheets with no set read"
+    combined = set_code == COMBINED_CODE
+    if combined:
+        label = "All sets combined"
+    elif set_code == UNKNOWN_SET_CODE:
+        label = "Sheets with no set read"
+    else:
+        label = f"Set {set_code}"
     note = "candidate list not used - every scanned sheet is listed"
     if provisional:
         note = "PROVISIONAL - " + note
@@ -274,9 +336,12 @@ def _write_workbook(
     try:
         rollwise = workbook.active
         rollwise.title = RESULT_SHEET_NAME
-        _write_table(rollwise, rows, exam_title, f"{label}: {note}")
+        _write_table(rollwise, rows, exam_title, f"{label}: {note}", with_set=combined)
         merit = workbook.create_sheet(MERIT_SHEET_NAME)
-        _write_table(merit, _merit_order(rows), exam_title, f"{label}: merit list ({note})")
+        _write_table(
+            merit, _merit_order(rows), exam_title, f"{label}: merit list ({note})",
+            with_set=combined,
+        )
         force_recalculation_on_load(workbook)
         workbook.save(output_path)
     finally:
@@ -303,14 +368,19 @@ def generate(
     output_label: str | None = None,
     moment: datetime | None = None,
     should_cancel: Callable[[], bool] | None = None,
+    combine_sets: bool = False,
 ) -> tuple[GenerationOutcome, ...]:
     """Write one result workbook per set read from the session's sheets.
+
+    With ``combine_sets``, write instead **one** workbook of every set's
+    sheets, with a Set column and a single merit list across all sets
+    (:data:`COMBINED_CODE`); each set's own answer key and statistics follow
+    as separate sheets.
 
     Every workbook is recorded as a :class:`GeneratedReport` row (success or
     failure), like a roster-based result.
     """
     from omr_scanner.reporting import excel as rx
-    from omr_scanner.reporting import statistics_sheets
     from omr_scanner.services import report_store
 
     moment = moment or datetime.now(UTC)
@@ -328,19 +398,25 @@ def generate(
                 warnings=("This scan session has no scanned sheets to report on.",),
             ),
         )
-    for set_code in marked.set_codes():
+    def key_of(code: str) -> scoring_store.StoredKey | None:
+        if code in (UNKNOWN_SET_CODE, COMBINED_CODE):
+            return None
+        return marked.keys.get(code) or next(
+            (value for known, value in marked.keys.items() if same_set(known, code)), None
+        )
+
+    read_sets = [code for code in marked.set_codes() if code != UNKNOWN_SET_CODE]
+    for set_code in (COMBINED_CODE,) if combine_sets else marked.set_codes():
         if should_cancel is not None and should_cancel():
             break
-        rows = marked.of_set(set_code)
-        stored_key = marked.keys.get(set_code) if set_code != UNKNOWN_SET_CODE else None
-        if stored_key is None and set_code != UNKNOWN_SET_CODE:
-            stored_key = next(
-                (value for code, value in marked.keys.items() if same_set(code, set_code)), None
-            )
+        combined = set_code == COMBINED_CODE
+        rows = marked.all_sheets() if combined else marked.of_set(set_code)
+        stored_key = key_of(set_code)
         warnings: list[str] = []
         if scope.provisional:
             warnings.append(report_store.provisional_notice(scope))
-        unscored = sum(1 for item in rows if item.score is None)
+        unscored = sum(1 for item in rows if item.score is None and not item.expelled)
+        expelled = sum(1 for item in rows if item.expelled)
         if unscored:
             warnings.append(f"{unscored} sheet(s) of this set have no mark; see Remarks.")
         try:
@@ -353,13 +429,25 @@ def generate(
                 provisional=scope.provisional,
             )
             marks = [item.score for item in rows if item.score is not None]
-            maximum = (
-                policy.policy.correct_mark * stored_key.key.question_count
-                if stored_key is not None else None
-            )
+            if combined:
+                # One maximum only when every set's paper has the same one.
+                maxima = {
+                    policy.policy.correct_mark * found.key.question_count
+                    for found in (key_of(code) for code in read_sets)
+                    if found is not None
+                }
+                maximum = maxima.pop() if len(maxima) == 1 else None
+            else:
+                maximum = (
+                    policy.policy.correct_mark * stored_key.key.question_count
+                    if stored_key is not None else None
+                )
             summary = rx.SummaryData(
-                project_name=title, set_code=set_code, registered=len(rows),
-                present=len(rows), absent=0, scored=len(marks), unresolved=unscored,
+                project_name=title,
+                set_code="All sets combined" if combined else set_code,
+                registered=len(rows),
+                present=len(rows) - expelled, absent=expelled, scored=len(marks),
+                unresolved=unscored,
                 maximum_score=maximum,
                 highest_score=max(marks) if marks else None,
                 lowest_score=min(marks) if marks else None,
@@ -370,39 +458,25 @@ def generate(
                 generated_at=moment, application_version=__version__,
             )
             rx.add_summary_sheet(output_path, summary)
-            if stored_key is not None:
-                rx.add_answer_key_sheet(
-                    output_path, set_code=set_code, key=stored_key.key,
-                    key_id=stored_key.key_id,
-                )
-            if marks:
-                candidates = tuple(
-                    statistics_sheets.CandidateQuestionMarks(
-                        roll=item.roll, name="",
-                        question_marks=(
-                            {q.number: q.mark for q in item.breakdown.questions}
-                            if item.breakdown else {}
-                        ),
-                        final_score=item.score,
+            if combined:
+                for code in read_sets:
+                    _add_key_and_statistics(
+                        output_path, code, key_of(code), marked.of_set(code), policy,
+                        suffix=f" - Set {code}",
                     )
-                    for item in rows if item.score is not None
-                )
-                numbers = sorted({n for c in candidates for n in c.question_marks})
-                statistics_sheets.add_statistics_sheets(
-                    output_path,
-                    statistics_sheets.StatisticsData(
-                        set_code=set_code, question_numbers=tuple(numbers),
-                        candidates=candidates, maximum_score=maximum,
-                    ),
-                )
+            else:
+                _add_key_and_statistics(output_path, set_code, stored_key, rows, policy)
             rx.add_processing_log_sheet(
                 output_path,
                 [
                     rx.ProcessingLogEntry("Candidate list", "Not used (ignored for this exam)"),
-                    rx.ProcessingLogEntry("Set", set_code),
+                    rx.ProcessingLogEntry(
+                        "Set", "All sets combined - one merit list" if combined else set_code
+                    ),
                     rx.ProcessingLogEntry("Sheets listed", str(len(rows))),
                     rx.ProcessingLogEntry("Sheets scored", str(len(marks))),
                     rx.ProcessingLogEntry("Sheets without a mark", str(unscored)),
+                    rx.ProcessingLogEntry("Expelled", str(expelled)),
                     rx.ProcessingLogEntry(
                         "Answer key revision", str(stored_key.revision) if stored_key else "-"
                     ),
@@ -450,6 +524,57 @@ def generate(
     return tuple(outcomes)
 
 
+def _add_key_and_statistics(
+    output_path: Path,
+    set_code: str,
+    stored_key: scoring_store.StoredKey | None,
+    rows: Sequence[SheetResult],
+    policy: scoring_store.StoredPolicy,
+    *,
+    suffix: str = "",
+) -> None:
+    """One set's Answer Key and statistics sheets (named ``...<suffix>``)."""
+    from omr_scanner.reporting import excel as rx
+    from omr_scanner.reporting import statistics_sheets
+
+    if stored_key is not None:
+        rx.add_answer_key_sheet(
+            output_path, set_code=set_code, key=stored_key.key, key_id=stored_key.key_id,
+            sheet_name=f"{rx.ANSWER_KEY_SHEET_NAME}{suffix}"[:31],
+        )
+    scored = [item for item in rows if item.score is not None]
+    if not scored:
+        return
+    candidates = tuple(
+        statistics_sheets.CandidateQuestionMarks(
+            roll=item.roll, name="",
+            question_marks=(
+                {q.number: q.mark for q in item.breakdown.questions} if item.breakdown else {}
+            ),
+            final_score=item.score,
+        )
+        for item in scored
+        if item.score is not None  # narrowed for the type checker; `scored` already is
+    )
+    numbers = sorted({n for c in candidates for n in c.question_marks})
+    maximum = (
+        policy.policy.correct_mark * stored_key.key.question_count
+        if stored_key is not None else None
+    )
+    data = statistics_sheets.StatisticsData(
+        set_code=set_code, question_numbers=tuple(numbers),
+        candidates=candidates, maximum_score=maximum,
+    )
+    if suffix:
+        statistics_sheets.add_statistics_sheets(
+            output_path, data,
+            question_sheet_name=f"Question Stats{suffix}"[:31],
+            distribution_sheet_name=f"Mark Dist{suffix}"[:31],
+        )
+    else:
+        statistics_sheets.add_statistics_sheets(output_path, data)
+
+
 def _record(
     database: ProjectDatabase,
     *,
@@ -490,8 +615,12 @@ def _record(
 
 
 __all__ = [
+    "COMBINED_CODE",
+    "COMBINED_HEADERS",
+    "EXPELLED_TEXT",
     "HEADERS",
     "REPORT_CODE",
+    "ROSTERLESS_CODES",
     "UNKNOWN_SET_CODE",
     "UNREAD_ROLL_PREFIX",
     "RosterlessResults",
