@@ -282,6 +282,7 @@ UNRECOGNISED: tuple[ReconciliationStatus, ...] = (
 ALL_CANDIDATES = "All candidates"
 EXCEPTIONS_ONLY = "Exceptions only"
 REJECTED_SHEETS = "Rejected / excluded sheets"
+"""Lists every sheet out of play: excluded, and awaiting a rescan."""
 RESIZE_PRECISION_ROWS = 200
 """Rows sampled when sizing columns to their contents (Qt's default is 1000)."""
 
@@ -293,6 +294,27 @@ EXPELLED_STATUS = "✖ Expelled"
 """Rows with a script whose Student ID or set an operator corrected, or that
 a reviewer assigned to a candidate."""
 DEFERRED_SHEETS = "Deferred sheets"
+
+REJECTED_FOR_RESCAN_GUIDE = (
+    "Awaiting a rescan, so the results wait for it. Wrong category chosen? "
+    "Undo Reject puts the sheet back exactly as it was. No rescan will come "
+    "(candidate expelled, wrong document, duplicate)? Expel Candidate... or "
+    "Reject / Exclude... records that instead. A rescan has arrived? Link it "
+    "under Resolve > Rejected / Rescan."
+)
+"""What the operator may do with a sheet rejected for a rescan."""
+
+_EXCLUDABLE = frozenset(
+    {LifecycleState.ACTIVE, LifecycleState.DEFERRED, LifecycleState.REJECTED_PENDING_RESCAN}
+)
+"""States *Reject / Exclude* and *Expel Candidate* accept. A sheet awaiting a
+rescan has its rejection taken back first (no rescan is coming)."""
+
+
+def _restorable(state: LifecycleState) -> bool:
+    """Whether *Restore* / *Undo Reject* applies to a sheet in ``state``."""
+    return state.is_disposition or state is LifecycleState.REJECTED_PENDING_RESCAN
+
 
 _DISPOSITION_VIEWS: dict[str, LifecycleState] = {
     REJECTED_SHEETS: LifecycleState.EXCLUDED,
@@ -721,8 +743,9 @@ class AttendancePage(WorkflowPage):
             (
                 "rejected",
                 "Rejected",
-                "Sheets rejected / excluded from this exam's results - kept, "
-                "never deleted, not counted as scripts.",
+                "Sheets rejected / excluded from this exam's results, or "
+                "awaiting a rescan - kept, never deleted, not counted as "
+                "scripts. A rejection made by mistake is undone from here.",
             ),
             (
                 "deferred",
@@ -2015,7 +2038,8 @@ class AttendancePage(WorkflowPage):
             ),
             "duplicate": counts.duplicate_script if counts else None,
             # Sheets, not entries: a rejected sheet is in no entry at all.
-            "rejected": scope.excluded if counts and scope else None,
+            # Excluded and awaiting a rescan: both are listed under the chip.
+            "rejected": scope.excluded + scope.rescan_required if counts and scope else None,
             "deferred": scope.deferred if counts and scope else None,
         }
         for key, chip in self._chips.items():
@@ -2321,8 +2345,15 @@ class AttendancePage(WorkflowPage):
         set_code = scope.set_code if scope is not None else ""
         text = self.search_box.text().strip().casefold()
         found = []
+        # Sheets awaiting a rescan are listed with the rejected ones: a
+        # rescan rejection chosen by mistake is put right from here too.
+        states = (
+            (state, LifecycleState.REJECTED_PENDING_RESCAN)
+            if state is LifecycleState.EXCLUDED
+            else (state,)
+        )
         for case in scan_lifecycle.list_dispositions(
-            database, self.state.batch_id, states=(state,)
+            database, self.state.batch_id, states=states
         ):
             if set_code and case.set_code and not same_set(case.set_code, set_code):
                 continue  # another set's sheet
@@ -3266,7 +3297,7 @@ class AttendancePage(WorkflowPage):
         """Reject / exclude the selected sheet, with a reason."""
         scan_id = self._selected_scan_id()
         state = self._selected_state()
-        if scan_id is None or state not in (LifecycleState.ACTIVE, LifecycleState.DEFERRED):
+        if scan_id is None or state not in _EXCLUDABLE:
             return False
         answer = self.ask_exclusion(
             f"Reject / exclude this sheet from the examination's results?\n\n"
@@ -3285,8 +3316,13 @@ class AttendancePage(WorkflowPage):
             declared = self._expelled_id(scan_id) or ""
             if not declared:
                 return False
+        exclude = (
+            scan_lifecycle.exclude_rejected_scan
+            if state is LifecycleState.REJECTED_PENDING_RESCAN
+            else scan_lifecycle.exclude_scan
+        )
         return self._dispose(
-            lambda: scan_lifecycle.exclude_scan(
+            lambda: exclude(
                 database,
                 scan_id,
                 reviewer=self.state.operator,
@@ -3355,19 +3391,20 @@ class AttendancePage(WorkflowPage):
         scan_id = self._selected_scan_id()
         state = self._selected_state()
         database = self.database
-        if (
-            database is None
-            or scan_id is None
-            or state not in (LifecycleState.ACTIVE, LifecycleState.DEFERRED)
-        ):
+        if database is None or scan_id is None or state not in _EXCLUDABLE:
             return False
         sheet = self._describe_sheet(scan_id)
         candidate_id = self._expelled_id(scan_id)
         if not candidate_id or not self.confirm_expel(candidate_id, sheet):
             return False
         note = self.reason_text.text().strip()
+        exclude = (
+            scan_lifecycle.exclude_rejected_scan
+            if state is LifecycleState.REJECTED_PENDING_RESCAN
+            else scan_lifecycle.exclude_scan
+        )
         return self._dispose(
-            lambda: scan_lifecycle.exclude_scan(
+            lambda: exclude(
                 database,
                 scan_id,
                 reviewer=self.state.operator,
@@ -3403,17 +3440,21 @@ class AttendancePage(WorkflowPage):
         )
 
     def restore_selected_script(self) -> bool:
-        """Return the selected excluded or deferred sheet to active review."""
+        """Return the selected sheet to active review: *Restore* / *Undo Reject*.
+
+        An excluded or deferred sheet is restored; one awaiting a rescan has
+        its rejection taken back - each exactly as it was.
+        """
         scan_id = self._selected_scan_id()
         state = self._selected_state()
-        if scan_id is None or state is None or not state.is_disposition:
+        if scan_id is None or state is None or not _restorable(state):
             return False
         database = self.database
         if database is None:
             return False
         entry = self._selected_entry()
         return self._dispose(
-            lambda: scan_lifecycle.restore_scan(
+            lambda: scan_lifecycle.undo_reject(
                 database, scan_id, reviewer=self.state.operator, note=self.reason_text.text()
             ),
             kind="restore",
@@ -3730,6 +3771,18 @@ class AttendancePage(WorkflowPage):
             return False
         candidate_id = entry.candidate_id
         scan_ids = [view.script.scan_id for view in entry.scripts]
+        # A sheet of theirs rejected for a rescan is in no entry - rejected
+        # sheets take no part in reconciliation - but no rescan will come for
+        # it now, so it is cancelled with the rest.
+        scan_ids += [
+            case.scan_id
+            for case in scan_lifecycle.list_cases(
+                database, self.state.batch_id, include_completed=False, session_wide=True
+            )
+            if case.is_outstanding
+            and case.identity == candidate_id
+            and case.scan_id not in scan_ids
+        ]
         states = {scan_id: scan_lifecycle.state_of(database, scan_id) for scan_id in scan_ids}
         cancellable = [
             scan_id
@@ -3994,17 +4047,22 @@ class AttendancePage(WorkflowPage):
                 else "Keep This Script"
             )
         active = state is LifecycleState.ACTIVE and not (view is not None and view.excluded)
-        self.exclude_sheet_button.setVisible(
-            state in (LifecycleState.ACTIVE, LifecycleState.DEFERRED)
-        )
+        self.exclude_sheet_button.setVisible(state in _EXCLUDABLE)
         self.exclude_sheet_button.setEnabled(can_decide)
-        self.expel_button.setVisible(
-            state in (LifecycleState.ACTIVE, LifecycleState.DEFERRED)
-        )
+        self.expel_button.setVisible(state in _EXCLUDABLE)
         self.expel_button.setEnabled(can_decide)
         self.defer_button.setVisible(active)
         self.defer_button.setEnabled(can_decide)
-        restorable = state is not None and state.is_disposition
+        restorable = state is not None and _restorable(state)
+        awaiting = state is LifecycleState.REJECTED_PENDING_RESCAN
+        self.restore_button.setText("Undo Reject" if awaiting else "Restore")
+        self.restore_button.setToolTip(
+            "Take back the rejection: the sheet is active again, exactly as it "
+            "was, and no rescan is expected."
+            if awaiting
+            else "Return this sheet to active review, exactly as it was. If that "
+            "makes a duplicate again, it is reported again."
+        )
         self.restore_button.setVisible(restorable)
         self.restore_button.setEnabled(can_decide)
         self.undo_disposition_button.setVisible(self._last_disposition is not None)
@@ -4012,10 +4070,7 @@ class AttendancePage(WorkflowPage):
 
         note = ""
         if state is LifecycleState.REJECTED_PENDING_RESCAN:
-            note = (
-                "Rejected for rescan on the Resolve stage. Undo it, or confirm its "
-                "rescan, under Resolve > Rejected / Rescan."
-            )
+            note = REJECTED_FOR_RESCAN_GUIDE
         elif state is LifecycleState.SUPERSEDED_BY_REPLACEMENT:
             note = "Replaced by a confirmed rescan; it cannot be kept or restored here."
         elif state is not None and not state.is_result_eligible and not restorable:

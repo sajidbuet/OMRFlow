@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QMessageBox, QSplitter
 from tests.gui import test_scoring_pages as scoring_pages
 
 from omr_scanner.domain.scoring import QuestionOutcome
@@ -301,3 +301,36 @@ class TestEmptyResults:
     def test_before_scoring_it_says_what_to_press(self, results_page: ResultsPage):
         results_page.refresh_table()
         assert "Calculate Results" in results_page._empty_table_message()
+
+
+class TestTheLayout:
+    """The candidate - marks, questions and marked sheet - has the full height."""
+
+    def test_the_rules_summary_and_table_are_on_the_left(self, scored: ResultsPage):
+        splitter = scored.findChild(QSplitter, "resultsSplitter")
+        assert splitter is not None
+        left, right = splitter.widget(0), splitter.widget(1)
+        for widget in (
+            scored.policy_label, scored.score_button, scored.check_button,
+            scored.configure_button, scored.summary_label, scored.table,
+        ):
+            assert left.isAncestorOf(widget)
+        for widget in (scored.detail_label, scored.detail_tabs, scored.marked_sheet):
+            assert right.isAncestorOf(widget)
+
+    def test_the_candidates_commands_sit_in_the_tab_corner(self, scored: ResultsPage):
+        corner = scored.detail_tabs.cornerWidget(Qt.Corner.TopRightCorner)
+        assert corner is not None
+        assert corner.isAncestorOf(scored.review_button)
+        assert corner.isAncestorOf(scored.rescore_button)
+
+    def test_the_sheet_controls_share_one_row(self, scored: ResultsPage):
+        panel = scored.marked_sheet
+        row = panel.layout().itemAt(0).layout()
+        assert row is not None
+        widgets = {row.itemAt(index).widget() for index in range(row.count())}
+        for widget in (
+            *panel.viewer.buttons.values(), panel.status_label,
+            panel.pop_out_button, panel.export_button,
+        ):
+            assert widget in widgets

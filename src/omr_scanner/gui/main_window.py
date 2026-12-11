@@ -1899,6 +1899,19 @@ class MainWindow(QMainWindow):
             page.show_view("rescans")
         return shown
 
+    def review_rescans(self, batch_id: str) -> bool:
+        """Open the Resolve stage on its *Rejected / Rescan* view for ``batch_id``.
+
+        Where a sheet awaiting a rescan is settled: its rescan linked, its
+        rejection undone, or *No Rescan Coming*.
+        """
+        if not self.review_batch(batch_id):
+            return False
+        page = self._resolve_page()
+        if page is not None:
+            page.show_view("rescans")
+        return True
+
     def apply_config(self, config: AppConfig) -> None:
         """Adopt an edited configuration: persist it and tell the pages.
 

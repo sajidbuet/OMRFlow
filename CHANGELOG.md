@@ -25,6 +25,31 @@ produced them, because that is how the work was sequenced and how
 - **Template:** the sheet opens fitted to the view; a fit made while the
   stage was hidden (which left it at about 5%) is redone when it is shown.
 - **Answer Key:** the full-credit help no longer names Set A and Set B.
+- **A sheet rejected for a rescan could not be settled when no rescan would
+  come.** An expelled candidate's sheet, or one rejected under the wrong
+  category, kept the results "incomplete: awaiting rescan" with no way to say
+  so. Resolve > Rejected / Rescan now offers **No Rescan Coming…** (exclude it
+  with the right reason; for an expulsion, the Student ID) beside *Undo
+  Reject*, with a line explaining each way out. Attendance lists such sheets
+  under the *Rejected* chip with **Undo Reject**, **Reject / Exclude…** and
+  **Expel Candidate…**, and the Results warning links to the Resolve view.
+  *Candidate was expelled* now also cancels a sheet of theirs that was
+  awaiting a rescan (it is in no attendance entry, so it was missed).
+  Both steps (rejection undone, sheet excluded) are kept in the ledger
+  (`scan_lifecycle.exclude_rejected_scan`).
+
+### Changed
+
+- **Results tab rearranged.** The scoring rules, the three scoring buttons,
+  the summary and the table sit on the left; the selected candidate - marks,
+  questions and marked sheet - has the full height on the right (the sheet
+  view is about 65% taller at 1600x950). *Review Sheet…* and *Recalculate
+  This Candidate* sit in the detail tabs' corner, and the marked sheet's fit,
+  zoom, pan, larger-window and export controls share one row.
+- **Results summary shortened.** One line names the session and its state,
+  one gives the counts (problem counts only when there are any, in red, and
+  a single "every candidate accounted for" when there are none), then any
+  warning; the rules read as one line (`Correct +1.00 · Blank 0.00 · …`).
 
 ### Added
 

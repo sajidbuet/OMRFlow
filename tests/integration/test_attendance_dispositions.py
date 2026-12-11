@@ -572,3 +572,69 @@ class TestRejectAndRescanStillHolds:
             if entry.script_count == 0
         }
         assert state(world, stray_copy) is LifecycleState.EXCLUDED
+
+
+# ----------------------------------------------------------------------
+# 13. No rescan coming: a Reject & Rescan case turned into an exclusion
+# ----------------------------------------------------------------------
+class TestNoRescanComing:
+    """No rescan coming: the service behind it.
+
+    A sheet rejected for a rescan that will never come - or under the wrong
+    category - is excluded instead, and stops holding results open.
+    """
+
+    def test_an_expelled_candidates_rejected_sheet_stops_awaiting_a_rescan(self, world):
+        scan_id = world.ids["s2a.png"]
+        reject(world, "s2a.png", reason=RejectionReason.POOR_QUALITY)
+        assert scan_lifecycle.count_cases(world.database, world.batch_id).outstanding == 1
+
+        case = scan_lifecycle.exclude_rejected_scan(
+            world.database, scan_id, reviewer=OPERATOR,
+            reason=RejectionReason.EXPELLED, declared_candidate_id="200121",
+        )
+
+        assert case.state is LifecycleState.EXCLUDED
+        assert case.reason is RejectionReason.EXPELLED
+        assert scan_lifecycle.count_cases(world.database, world.batch_id).outstanding == 0
+        assert "200121" in scan_lifecycle.expelled_candidates(world.database, world.batch_id)
+        # Both steps are on the record: the rejection taken back, then the exclusion.
+        actions = [event.action for event in lifecycle_events(world, "s2a.png")]
+        assert actions[-2:] == [
+            LifecycleAction.REJECT_UNDONE.value, LifecycleAction.EXCLUDED.value,
+        ]
+
+    def test_a_wrong_category_can_be_corrected_to_any_exclusion_reason(self, world):
+        reject(world, "s2a.png", reason=RejectionReason.FOLDED)
+        case = scan_lifecycle.exclude_rejected_scan(
+            world.database, world.ids["s2a.png"], reviewer=OPERATOR,
+            reason=RejectionReason.WRONG_DOCUMENT,
+        )
+        assert case.state is LifecycleState.EXCLUDED
+        assert case.reason is RejectionReason.WRONG_DOCUMENT
+
+    def test_other_without_a_note_changes_nothing(self, world):
+        reject(world, "s2a.png")
+        with pytest.raises(LifecycleError):
+            scan_lifecycle.exclude_rejected_scan(
+                world.database, world.ids["s2a.png"], reviewer=OPERATOR,
+                reason=RejectionReason.OTHER,
+            )
+        assert state(world, world.ids["s2a.png"]) is LifecycleState.REJECTED_PENDING_RESCAN
+
+    def test_only_a_sheet_awaiting_a_rescan_is_accepted(self, world):
+        with pytest.raises(LifecycleError, match="not awaiting a rescan"):
+            scan_lifecycle.exclude_rejected_scan(
+                world.database, world.ids["s2a.png"], reviewer=OPERATOR,
+                reason=RejectionReason.EXPELLED, declared_candidate_id="200121",
+            )
+        assert state(world, world.ids["s2a.png"]) is LifecycleState.ACTIVE
+
+    def test_restore_brings_it_back_to_active(self, world):
+        reject(world, "s2a.png")
+        scan_lifecycle.exclude_rejected_scan(
+            world.database, world.ids["s2a.png"], reviewer=OPERATOR,
+            reason=RejectionReason.DUPLICATE,
+        )
+        scan_lifecycle.undo_reject(world.database, world.ids["s2a.png"], reviewer=OPERATOR)
+        assert state(world, world.ids["s2a.png"]) is LifecycleState.ACTIVE

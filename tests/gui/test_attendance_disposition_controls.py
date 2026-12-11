@@ -337,3 +337,86 @@ class TestSmallScreens:
             chip = imported._chips[key]
             assert chip.isVisible() and chip.width() >= chip.sizeHint().width() - 2
         assert imported.table.height() > 100
+
+
+# ----------------------------------------------------------------------
+class TestASheetRejectedForARescan:
+    """A Reject & Rescan case is put right from Attendance too.
+
+    Listed under *Rejected*, it can have its rejection undone (the wrong
+    category was chosen), or be excluded or expelled when no rescan will
+    come - so the results stop waiting for it.
+    """
+
+    @staticmethod
+    def reject_for_rescan(page: AttendancePage) -> int:
+        scan_id = scan_ids(page)["s4.png"]
+        scan_lifecycle.reject_scan(
+            page.database, scan_id, reviewer=OPERATOR, reason=RejectionReason.POOR_QUALITY
+        )
+        page.state.all_entries = None
+        page.state.scope = None
+        page.refresh_table()
+        page.filter_by_chip("rejected")
+        page.table.selectRow(0)
+        return scan_id
+
+    def test_it_is_listed_with_every_way_out(self, imported: AttendancePage):
+        scan_id = self.reject_for_rescan(imported)
+        assert chip_value(imported, "rejected") == "1"
+        assert [case.scan_id for case in imported.state.dispositions] == [scan_id]
+        assert imported.restore_button.isVisibleTo(imported)
+        assert imported.restore_button.text() == "Undo Reject"
+        assert imported.exclude_sheet_button.isVisibleTo(imported)
+        assert imported.expel_button.isVisibleTo(imported)
+        guide = imported.disposition_note_label.text()
+        assert "Wrong category chosen?" in guide and "No rescan will come" in guide
+
+    def test_undo_reject_puts_it_back_as_it_was(self, imported: AttendancePage):
+        scan_id = self.reject_for_rescan(imported)
+        assert imported.restore_selected_script() is True
+        assert scan_lifecycle.state_of(imported.database, scan_id) is LifecycleState.ACTIVE
+        assert imported.state.dispositions == []
+
+    def test_reject_exclude_records_that_no_rescan_is_coming(
+        self, imported: AttendancePage, answers
+    ):
+        scan_id = self.reject_for_rescan(imported)
+        assert imported.exclude_selected_script() is True
+        case = scan_lifecycle.get_case(imported.database, scan_id)
+        assert case is not None and case.state is LifecycleState.EXCLUDED
+        assert case.reason is RejectionReason.WRONG_DOCUMENT
+        counts = scan_lifecycle.count_cases(imported.database, imported.state.batch_id)
+        assert counts.outstanding == 0
+
+    def test_expel_cancels_it_for_good(self, imported: AttendancePage, monkeypatch):
+        monkeypatch.setattr(imported, "confirm_expel", lambda *_a: True)
+        scan_id = self.reject_for_rescan(imported)
+        assert imported.expel_selected_candidate() is True
+        case = scan_lifecycle.get_case(imported.database, scan_id)
+        assert case is not None and case.reason is RejectionReason.EXPELLED
+        assert "999999" in scan_lifecycle.expelled_candidates(
+            imported.database, imported.state.batch_id
+        )
+
+    def test_candidate_was_expelled_cancels_their_sheet_awaiting_a_rescan(
+        self, imported: AttendancePage, monkeypatch
+    ):
+        ids = scan_ids(imported)
+        scan_lifecycle.reject_scan(
+            imported.database, ids["s2a.png"], reviewer=OPERATOR,
+            reason=RejectionReason.POOR_QUALITY,
+        )
+        imported.state.all_entries = None
+        imported.state.scope = None
+        imported.refresh_table()
+        monkeypatch.setattr(imported, "confirm_candidate_expelled", lambda *_a: True)
+        show_all(imported)
+        select(imported, "100002")
+        assert imported.mark_candidate_expelled() is True
+        for name in ("s2a.png", "s2b.png"):
+            case = scan_lifecycle.get_case(imported.database, ids[name])
+            assert case is not None and case.state is LifecycleState.EXCLUDED
+            assert case.reason is RejectionReason.EXPELLED
+        counts = scan_lifecycle.count_cases(imported.database, imported.state.batch_id)
+        assert counts.outstanding == 0

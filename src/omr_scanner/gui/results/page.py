@@ -225,15 +225,25 @@ class ResultsPage(WorkflowPage):
         results_tab.setObjectName("resultsMainTab")
         results_layout = QVBoxLayout(results_tab)
         scale_layout(results_layout, margins=(Spacing.SM, Spacing.SM, Spacing.SM, Spacing.SM))
-        results_layout.addWidget(self._build_policy_bar())
-        results_layout.addWidget(self._build_summary())
+
+        # Left: the rules, the batch's counts and the table. Right, the full
+        # height: the selected candidate - their marks, questions and the
+        # marked sheet, which needs every pixel of height it can get.
+        left = QWidget()
+        left.setObjectName("resultsLeftPanel")
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(0, 0, 0, 0)
+        left_layout.addWidget(self._build_policy_bar())
+        left_layout.addWidget(self._build_summary())
+        left_layout.addWidget(self._build_table_panel(), stretch=1)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setObjectName("resultsSplitter")
-        splitter.addWidget(self._build_table_panel())
+        splitter.setChildrenCollapsible(False)
+        splitter.addWidget(left)
         splitter.addWidget(self._build_detail_panel())
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 2)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 1)
         results_layout.addWidget(splitter, stretch=1)
         self.tabs.addTab(results_tab, load_icon("list-checks"), "Results")
 
@@ -254,15 +264,17 @@ class ResultsPage(WorkflowPage):
     # ------------------------------------------------------------------
     def _build_policy_bar(self) -> QWidget:
         """The rules in force, and the three commands that act on them."""
-        box = QGroupBox("Scoring configuration")
+        box = QGroupBox("Scoring")
         box.setObjectName("scoringPolicyBox")
-        layout = QHBoxLayout(box)
+        outer = QVBoxLayout(box)
+        layout = QHBoxLayout()
 
         self.policy_label = QLabel("No project open.")
         self.policy_label.setObjectName("scoringPolicyLabel")
         self.policy_label.setWordWrap(True)
         self.policy_label.setTextFormat(Qt.TextFormat.RichText)
-        layout.addWidget(self.policy_label, stretch=1)
+        outer.addWidget(self.policy_label)
+        outer.addLayout(layout)
 
         self.configure_button = QPushButton(load_icon("pencil"), "Scoring Configuration...")
         self.configure_button.setObjectName("configureScoringButton")
@@ -281,6 +293,7 @@ class ResultsPage(WorkflowPage):
         )
         self.check_button.clicked.connect(self.show_preflight)
         layout.addWidget(self.check_button)
+        layout.addStretch(1)
 
         self.score_button = QPushButton(load_icon("circle-check"), "Calculate Results")
         self.score_button.setObjectName("calculateResultsButton")
@@ -298,7 +311,7 @@ class ResultsPage(WorkflowPage):
 
     def _build_summary(self) -> QWidget:
         """The counts an operator reads before trusting the marks."""
-        box = QGroupBox("Results summary")
+        box = QGroupBox("Summary")
         box.setObjectName("resultsSummaryBox")
         layout = QVBoxLayout(box)
 
@@ -315,6 +328,8 @@ class ResultsPage(WorkflowPage):
         self.summary_label.setObjectName("resultsSummaryLabel")
         self.summary_label.setWordWrap(True)
         self.summary_label.setTextFormat(Qt.TextFormat.RichText)
+        self.summary_label.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.summary_label.linkActivated.connect(self._on_summary_link)
         layout.addWidget(self.summary_label)
 
         self.progress = QProgressBar()
@@ -428,7 +443,12 @@ class ResultsPage(WorkflowPage):
         self.detail_tabs.currentChanged.connect(lambda _index: self._refresh_marked_sheet())
         layout.addWidget(self.detail_tabs, stretch=1)
 
-        buttons = QHBoxLayout()
+        # The candidate's commands sit in the tab bar's corner, not on a row
+        # of their own, so the sheet below keeps that height.
+        corner = QWidget()
+        corner.setObjectName("resultDetailCommands")
+        buttons = QHBoxLayout(corner)
+        buttons.setContentsMargins(0, 0, 0, Spacing.XS)
         self.review_button = QPushButton(load_icon("list-checks"), "Review Sheet...")
         self.review_button.setObjectName("reviewAnswersButton")
         self.review_button.setToolTip(
@@ -448,7 +468,7 @@ class ResultsPage(WorkflowPage):
         )
         self.rescore_button.clicked.connect(self.rescore_selected)
         buttons.addWidget(self.rescore_button)
-        layout.addLayout(buttons)
+        self.detail_tabs.setCornerWidget(corner, Qt.Corner.TopRightCorner)
         return panel
 
     # ------------------------------------------------------------------
@@ -570,9 +590,9 @@ class ResultsPage(WorkflowPage):
             or "none"
         )
         self.policy_label.setText(
-            f"<b>Revision {stored.revision}</b> · "
-            + " · ".join(stored.policy.describe())
-            + f"<br>Verified answer keys: {verified}"
+            f"<b>Rules (revision {stored.revision}):</b> "
+            + " · ".join(_short_rule(line) for line in stored.policy.describe())
+            + f"<br><b>Verified answer keys:</b> {verified}"
         )
 
     # ------------------------------------------------------------------
@@ -954,6 +974,15 @@ class ResultsPage(WorkflowPage):
     # ------------------------------------------------------------------
     # The table
     # ------------------------------------------------------------------
+    def _on_summary_link(self, href: str) -> bool:
+        """Follow a link in the summary: the sheets awaiting a rescan, on Resolve."""
+        window = self.window()
+        if href != RESCANS_LINK or not self.state.batch_id or not hasattr(
+            window, "review_rescans"
+        ):
+            return False
+        return bool(window.review_rescans(self.state.batch_id))
+
     def _search_now(self) -> None:
         self._search_timer.stop()
         self.refresh_view()
@@ -1368,32 +1397,31 @@ class ResultsPage(WorkflowPage):
         population = session_population.population(database, batch_id)
         if len(population.batch_ids) > 1:
             # 0.1.1 phase 4: the session is marked as one population.
-            text = f"Marking the <b>scan session</b> · {session_population.describe(population)}"
+            what = html.escape(session_population.describe(population))
         else:
-            text = (
-                f"Marking <b>batch {batch_id[:8]}</b> · {summary.total} scan(s) from "
+            what = (
+                f"Batch <b>{batch_id[:8]}</b> · {summary.total} scan(s) from "
                 f"{html.escape(summary.source_folder or '(files)')}"
             )
         session_scope = report_store.session_scope(database, batch_id)
+        name = html.escape(session_scope.name)
         if session_scope.provisional:
             # While the session is open its results are provisional (§8.2).
-            stale = ""
+            reopened = ""
             if session_scope.scan_session_id is not None:
                 info = scan_sessions.get_scan_session(database, session_scope.scan_session_id)
                 if info is not None and info.final_outputs_stale_since is not None:
                     # Reopened (revised phase 8): what was exported while it
                     # was closed no longer stands - the session's own record.
-                    stale = " It was reopened: final exports made while closed are stale."
+                    reopened = "; reopened, so its earlier final exports are stale"
             text = (
-                "<span style='color:#8a5a00'><b>PROVISIONAL</b> - scan session "
-                f"'{html.escape(session_scope.name)}' is open; results may change.{stale}"
-                "</span><br>" + text
+                f"<span style='color:#8a5a00'><b>PROVISIONAL</b> - session '{name}' "
+                f"is open{reopened}.</span> {what}"
             )
         elif session_scope.scan_session_id is not None:
-            text = (
-                f"Scan session '{html.escape(session_scope.name)}' · <b>closed</b> - "
-                "final scope<br>" + text
-            )
+            text = f"Session '{name}' <b>closed</b> (final). {what}"
+        else:
+            text = what
         self.batch_label.setText(text)
         self.batch_label.setToolTip(scope)
 
@@ -1424,13 +1452,9 @@ class ResultsPage(WorkflowPage):
             )
             return
         verdict = (
-            "<span style='color:#1b7f3b'><b>Every candidate is accounted "
-            "for.</b></span>"
+            " · <span style='color:#1b7f3b'><b>every candidate accounted for</b></span>"
             if counts.is_clear
-            else (
-                f"<span style='color:#a4262c'><b>{counts.blocked} cannot be "
-                f"scored, {counts.stale} need recalculating.</b></span>"
-            )
+            else ""
         )
         self.summary_label.setText(
             self._counts_text(counts) + verdict + self._incomplete_warning()
@@ -1438,18 +1462,24 @@ class ResultsPage(WorkflowPage):
 
     @staticmethod
     def _counts_text(counts: ResultCounts) -> str:
-        """The count line, and the per-set line when there is one, each ending in a break."""
-        by_set = " · ".join(
+        """One line of counts; the problem counts only when there are any, in red."""
+        by_set = ", ".join(
             f"Set {code}: {total}" for code, total in sorted(counts.by_set.items())
         )
-        return (
-            f"Candidates <b>{counts.registered}</b> · "
-            f"Scored <b>{counts.scored}</b> · "
-            f"Absent <b>{counts.absent}</b> · "
-            f"Cannot be scored <b>{counts.blocked}</b> · "
-            f"Need recalculating <b>{counts.stale}</b><br>"
-            + (f"{by_set}<br>" if by_set else "")
+        parts = [
+            f"Candidates <b>{counts.registered}</b>",
+            f"Scored <b>{counts.scored}</b>" + (f" ({by_set})" if by_set else ""),
+            f"Absent <b>{counts.absent}</b>",
+        ]
+        parts.extend(
+            f"<span style='color:#a4262c'>{label} <b>{value}</b></span>"
+            for label, value in (
+                ("Cannot be scored", counts.blocked),
+                ("Need recalculating", counts.stale),
+            )
+            if value
         )
+        return " · ".join(parts)
 
     def _incomplete_warning(self) -> str:
         """Say, when it is true, that these results may be incomplete.
@@ -1466,16 +1496,18 @@ class ResultsPage(WorkflowPage):
         text = ""
         if cases.outstanding:
             text += (
-                f"<br><span style='color:#a4262c'><b>Results may be incomplete: "
-                f"{cases.outstanding} rejected sheet(s) still awaiting rescan.</b></span>"
+                f"<br><span style='color:#a4262c'><b>May be incomplete:</b> "
+                f"{cases.outstanding} rejected sheet(s) awaiting rescan.</span> "
+                f"<a href='{RESCANS_LINK}'>Settle on Resolve</a> - link the "
+                "rescan, undo the reject, or mark <i>No Rescan Coming</i>."
             )
         if cases.deferred:
             # A deferred sheet is an open decision, not a reviewed one: the
             # results must not read as a completely reviewed dataset.
             text += (
-                f"<br><span style='color:#a4262c'><b>{cases.deferred} sheet(s) "
-                "are deferred and will not be included in scoring or results."
-                "</b></span> Restore or reject them on the <b>Attendance</b> stage."
+                f"<br><span style='color:#a4262c'><b>{cases.deferred} deferred "
+                "sheet(s) left out of the results.</b></span> Restore or reject "
+                "them on the <b>Attendance</b> stage."
             )
         return text
 
@@ -1498,7 +1530,7 @@ class ResultsPage(WorkflowPage):
         ]
         if result.has_mark:
             parts.append(
-                f"<br>Total: <b>{_mark_text(result.final_score)}</b>"
+                f" · Total <b>{_mark_text(result.final_score)}</b>"
                 + (
                     f" (raw {format_mark(result.raw_score)}, raised to the "
                     "minimum)"
@@ -1616,6 +1648,23 @@ class ResultsPage(WorkflowPage):
         """Join the workers before the page goes away."""
         self.shutdown()
         super().closeEvent(event)  # type: ignore[arg-type]
+
+
+RESCANS_LINK = "rescans"
+"""The summary's link to the Resolve stage's *Rejected / Rescan* view."""
+
+
+def _short_rule(line: str) -> str:
+    """One rule of :meth:`ScoringPolicy.describe`, compacted for a single line.
+
+    ``"Correct answer:   +1.00"`` becomes ``"Correct +1.00"``, and the
+    negative-marking rule keeps only its wording.
+    """
+    key, _, value = line.partition(":")
+    value = " ".join(value.split())
+    if key == "Negative marking":
+        return value
+    return f"{key.removesuffix(' answer')} {value}".strip()
 
 
 def _mark_text(value: Fraction | None) -> str:

@@ -31,7 +31,7 @@ from omr_scanner.gui.main_window import MainWindow
 from omr_scanner.gui.pages import WORKFLOW_PAGES
 from omr_scanner.gui.reports.page import ReportsPage, SetRow
 from omr_scanner.gui.review.page import FILTER_OPEN, FILTER_RESCAN, ResolvePage
-from omr_scanner.gui.review.rescan import RejectScanDialog
+from omr_scanner.gui.review.rescan import NoRescanDialog, RejectScanDialog
 from omr_scanner.gui.scan.page import ScanPage
 from omr_scanner.services import review_store, save_template, scan_lifecycle
 
@@ -687,3 +687,74 @@ class TestExcludedSheetsAreListed:
         with qtbot.waitSignal(resolve.lifecycle_changed, timeout=TIMEOUT_MS):
             resolve.rescan_panel.undo_button.click()
         assert resolve.state.rescan_cases == []
+
+
+class TestNoRescanComing:
+    """No Rescan Coming, on the Resolve stage's case panel.
+
+    A rescan rejection that will never get its rescan - or was given the
+    wrong category - is turned into an exclusion.
+    """
+
+    def test_the_panel_explains_every_way_out(
+        self, qtbot, resolve: ResolvePage
+    ):
+        select_first_conflict(qtbot, resolve)
+        resolve.reject_current_sheet(RejectionReason.POOR_QUALITY)
+        open_rescan_view(qtbot, resolve)
+        panel = resolve.rescan_panel
+        assert panel.no_rescan_button.isVisibleTo(panel)
+        assert panel.no_rescan_button.isEnabled()
+        assert panel.guide_label.isVisibleTo(panel)
+        guide = panel.guide_label.text()
+        for words in ("Undo Reject", "No Rescan Coming", "Use as replacement"):
+            assert words in guide
+
+    def test_an_expelled_candidates_sheet_is_excluded_and_leaves_the_queue(
+        self, qtbot, resolve: ResolvePage, project_session, monkeypatch
+    ):
+        select_first_conflict(qtbot, resolve)
+        resolve.reject_current_sheet(RejectionReason.POOR_QUALITY)
+        open_rescan_view(qtbot, resolve)
+        case = resolve.current_case()
+        assert case is not None
+        monkeypatch.setattr(
+            resolve, "ask_no_rescan",
+            lambda _case: (RejectionReason.EXPELLED, "", "170504"),
+        )
+        with qtbot.waitSignal(resolve.lifecycle_changed, timeout=TIMEOUT_MS):
+            resolve.rescan_panel.no_rescan_button.click()
+        database = project_session.database
+        assert scan_lifecycle.state_of(database, case.scan_id) is LifecycleState.EXCLUDED
+        stored = scan_lifecycle.get_case(database, case.scan_id)
+        assert stored is not None and stored.reason is RejectionReason.EXPELLED
+        assert not any(item.is_outstanding for item in resolve.state.rescan_cases)
+
+    def test_cancelling_changes_nothing(self, qtbot, resolve: ResolvePage, monkeypatch):
+        select_first_conflict(qtbot, resolve)
+        resolve.reject_current_sheet(RejectionReason.POOR_QUALITY)
+        open_rescan_view(qtbot, resolve)
+        monkeypatch.setattr(resolve, "ask_no_rescan", lambda _case: None)
+        assert resolve.prompt_no_rescan_for_case() is False
+        case = resolve.current_case()
+        assert case is not None and case.state is LifecycleState.REJECTED_PENDING_RESCAN
+
+    def test_the_dialog_needs_the_expelled_candidates_id(self, qtbot, resolve: ResolvePage):
+        select_first_conflict(qtbot, resolve)
+        resolve.reject_current_sheet(RejectionReason.POOR_QUALITY)
+        open_rescan_view(qtbot, resolve)
+        case = resolve.current_case()
+        assert case is not None
+        dialog = NoRescanDialog(case)
+        qtbot.addWidget(dialog)
+        dialog.set_reason(RejectionReason.EXPELLED)
+        dialog.candidate_edit.setText("")
+        assert not dialog.confirm_button.isEnabled()
+        dialog.candidate_edit.setText("170504")
+        assert dialog.confirm_button.isEnabled()
+        assert dialog.values() == (RejectionReason.EXPELLED, "", "170504")
+        dialog.set_reason(RejectionReason.WRONG_DOCUMENT)
+        assert not dialog.candidate_edit.isEnabled()
+        assert dialog.values()[2] == ""
+        dialog.set_reason(RejectionReason.OTHER)
+        assert not dialog.confirm_button.isEnabled()

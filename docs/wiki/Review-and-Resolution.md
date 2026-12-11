@@ -241,6 +241,21 @@ suggestion, never a certainty; *Use as replacement* confirms it and *Remove
 replacement link…* undoes it. Tested by automated GUI tests and scripted runs
 only; not yet used by an operator.
 
+**A sheet awaiting a rescan has three ways out**, spelled out beside its
+actions:
+
+- **Rescan arrived** - select it and *Use as replacement*.
+- **Wrong category chosen** - *Undo Reject* puts the sheet back exactly as it
+  was (recognition, conflicts and decisions untouched).
+- **No rescan will come** (candidate expelled, wrong document, a duplicate of a
+  kept script) - *No Rescan Coming…* asks for the reason (and, for an
+  expulsion, the Student ID) and excludes the sheet for good. The results
+  stop reporting it as *awaiting rescan*; *Restore* undoes it.
+
+The same sheet is listed on the **Attendance** stage under the *Rejected* chip,
+where *Undo Reject*, *Reject / Exclude…* and *Expel Candidate…* do the same.
+The Results summary's *awaiting rescan* warning links straight to this view.
+
 ## The audit trail
 
 Every decision is appended, never overwritten: what the machine read, what

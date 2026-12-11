@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
 )
 
 from omr_scanner.domain.scan_lifecycle import (
+    EXCLUSION_REASONS,
     RESCAN_REASONS,
     FileState,
     LifecycleState,
@@ -63,7 +64,7 @@ from omr_scanner.gui.theme import (
     Color,
     Spacing,
 )
-from omr_scanner.gui.ui_scale import resize_scaled, scale_layout, scale_widget
+from omr_scanner.gui.ui_scale import current_scale, resize_scaled, scale_layout, scale_widget
 from omr_scanner.services.set_identity import same_set
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -277,10 +278,12 @@ class RescanPanel(QWidget):
         compare_toggled: ``bool`` - show the replacement (``True``) or the
             original (``False``) in the image view.
         history_requested: Show the case's lifecycle history.
+        no_rescan_requested: No rescan will come - exclude the sheet instead.
     """
 
     use_replacement = Signal(int)
     undo_requested = Signal()
+    no_rescan_requested = Signal()
     unlink_requested = Signal()
     import_requested = Signal()
     compare_toggled = Signal(bool)
@@ -410,6 +413,16 @@ class RescanPanel(QWidget):
         self.undo_button.setObjectName("undoRejectButton")
         self.undo_button.clicked.connect(self.undo_requested)
         row2.addWidget(self.undo_button)
+        self.no_rescan_button = QPushButton("No Rescan Coming...")
+        self.no_rescan_button.setObjectName("noRescanComingButton")
+        self.no_rescan_button.setToolTip(
+            "No rescan will come - the candidate was expelled, it is the wrong "
+            "document, a duplicate, or the wrong rejection category was chosen. "
+            "Exclude the sheet for good with the right reason; the results stop "
+            "waiting for it."
+        )
+        self.no_rescan_button.clicked.connect(self.no_rescan_requested)
+        row2.addWidget(self.no_rescan_button)
         self.unlink_button = QPushButton("Remove replacement link...")
         self.unlink_button.setObjectName("removeReplacementButton")
         self.unlink_button.clicked.connect(self.unlink_requested)
@@ -420,6 +433,14 @@ class RescanPanel(QWidget):
         row2.addWidget(self.history_button)
         row2.addStretch(1)
         actions.addLayout(row2)
+        # What each way out of an outstanding case means, in words.
+        self.guide_label = QLabel(RESCAN_GUIDE)
+        self.guide_label.setObjectName("rescanGuideLabel")
+        self.guide_label.setTextFormat(Qt.TextFormat.RichText)
+        self.guide_label.setWordWrap(True)
+        self.guide_label.setStyleSheet(f"color: {Color.TEXT_SECONDARY};")
+        self.guide_label.setVisible(False)
+        actions.addWidget(self.guide_label)
         # Said in words beside the disabled actions, not left to a tooltip.
         self.unavailable_label = QLabel("")
         self.unavailable_label.setObjectName("rescanImageUnavailableLabel")
@@ -453,9 +474,11 @@ class RescanPanel(QWidget):
             for button in (
                 self.use_button, self.import_button, self.undo_button,
                 self.unlink_button, self.compare_button, self.history_button,
+                self.no_rescan_button,
             ):
                 button.setEnabled(False)
             self.show_all_button.setEnabled(False)
+            self.guide_label.setVisible(False)
             self.unavailable_label.setVisible(False)
             return
 
@@ -495,6 +518,11 @@ class RescanPanel(QWidget):
         self.undo_button.setEnabled(
             can_decide and (outstanding or excluded) and case.file_state is FileState.PRESENT
         )
+        self.no_rescan_button.setVisible(outstanding)
+        self.no_rescan_button.setEnabled(
+            can_decide and outstanding and case.file_state is FileState.PRESENT
+        )
+        self.guide_label.setVisible(outstanding)
         self.unlink_button.setVisible(superseded)
         self.unlink_button.setEnabled(
             can_decide and superseded and case.file_state is FileState.PRESENT
@@ -547,6 +575,94 @@ class RescanPanel(QWidget):
     def _on_compare(self, checked: bool) -> None:
         self.compare_button.setText("Show original" if checked else "Show replacement")
         self.compare_toggled.emit(checked)
+
+
+RESCAN_GUIDE = (
+    "<b>Rescan arrived?</b> Select it above and <i>Use as replacement</i>. "
+    "<b>Wrong category chosen?</b> <i>Undo Reject</i> puts the sheet back "
+    "exactly as it was. <b>No rescan will come</b> (candidate expelled, wrong "
+    "document, duplicate)? <i>No Rescan Coming...</i> excludes it with that "
+    "reason, and the results stop waiting for it."
+)
+"""The ways out of a sheet awaiting a rescan, shown beside its actions."""
+
+
+class NoRescanDialog(QDialog):
+    """Why no rescan will come for a rejected sheet, and whose it was.
+
+    The reason is one of :data:`EXCLUSION_REASONS`; for *Candidate expelled*
+    the Student ID the results show as ``EXPELLED`` is asked for, starting
+    from the one known for the sheet.
+    """
+
+    def __init__(self, case: RescanCase, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("noRescanDialog")
+        self.setWindowTitle("No Rescan Coming")
+        layout = QVBoxLayout(self)
+        message = QLabel(
+            f"Exclude <b>{html.escape(case.source_name or f'scan {case.scan_id}')}</b> "
+            "for good instead of waiting for its rescan?<br><br>Its rejection is "
+            "taken back and the sheet is excluded with the reason below. It takes "
+            "no part in scoring or results, nothing is deleted, and <i>Restore</i> "
+            "undoes it."
+        )
+        message.setWordWrap(True)
+        message.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(message)
+        form = QFormLayout()
+        self.reason_combo = QComboBox()
+        self.reason_combo.setObjectName("noRescanReasonCombo")
+        self.reason_combo.setAccessibleName("Reason")
+        for reason in EXCLUSION_REASONS:
+            self.reason_combo.addItem(reason.label, reason.value)
+        form.addRow("Reason", self.reason_combo)
+        self.candidate_edit = QLineEdit(case.identity)
+        self.candidate_edit.setObjectName("noRescanCandidateEdit")
+        self.candidate_edit.setPlaceholderText("The expelled candidate's Student ID")
+        form.addRow("Student ID", self.candidate_edit)
+        self.note_edit = QLineEdit()
+        self.note_edit.setObjectName("noRescanNoteEdit")
+        self.note_edit.setPlaceholderText("Optional note; required for 'Other'.")
+        form.addRow("Note", self.note_edit)
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.confirm_button = buttons.addButton(
+            "Exclude Sheet", QDialogButtonBox.ButtonRole.AcceptRole
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.reason_combo.currentIndexChanged.connect(self._refresh)
+        self.candidate_edit.textChanged.connect(self._refresh)
+        self.note_edit.textChanged.connect(self._refresh)
+        self._refresh()
+        self.resize(current_scale().px(520), self.sizeHint().height())
+
+    def reason(self) -> RejectionReason:
+        """The chosen reason."""
+        return RejectionReason(self.reason_combo.currentData())
+
+    def set_reason(self, reason: RejectionReason) -> None:
+        """Choose ``reason`` (for a test, or a caller that knows it)."""
+        self.reason_combo.setCurrentIndex(self.reason_combo.findData(reason.value))
+
+    def values(self) -> tuple[RejectionReason, str, str]:
+        """The reason, the note, and the Student ID (only for an expulsion)."""
+        reason = self.reason()
+        candidate = (
+            self.candidate_edit.text().strip() if reason is RejectionReason.EXPELLED else ""
+        )
+        return reason, self.note_edit.text().strip(), candidate
+
+    def _refresh(self) -> None:
+        reason = self.reason()
+        expelled = reason is RejectionReason.EXPELLED
+        self.candidate_edit.setEnabled(expelled)
+        self.confirm_button.setEnabled(
+            (not expelled or bool(self.candidate_edit.text().strip()))
+            and (not reason.requires_note or bool(self.note_edit.text().strip()))
+        )
 
 
 def state_html(case: RescanCase) -> str:

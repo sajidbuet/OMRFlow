@@ -14,6 +14,7 @@ Privacy:
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, datetime
 from fractions import Fraction
@@ -35,7 +36,7 @@ from omr_scanner.domain.scoring import (
 from omr_scanner.gui.answer_key.page import AnswerKeyPage
 from omr_scanner.gui.main_window import MainWindow
 from omr_scanner.gui.pages import WORKFLOW_PAGES
-from omr_scanner.gui.results.page import ResultsPage
+from omr_scanner.gui.results.page import RESCANS_LINK, ResultsPage
 from omr_scanner.gui.results.policy_dialog import ScoringPolicyDialog
 from omr_scanner.services import batch_store, reconciliation_store, scoring_store
 from omr_scanner.services.answer_key import plan_for, read_key
@@ -538,8 +539,36 @@ class TestResultsPage:
         with qtbot.waitSignal(results_page.scored, timeout=15_000):
             results_page.score_batch()
         text = results_page.summary_label.text()
-        for label in ("Candidates", "Scored", "Absent", "Cannot be scored", "Need recalculating"):
+        for label in ("Candidates", "Scored", "Absent"):
             assert label in text
+        # A problem count is named only when there is one; none here, so the
+        # line says so once instead of listing two zeros.
+        assert "Cannot be scored" not in text
+        assert "Need recalculating" not in text
+        assert "every candidate accounted for" in text
+
+    def test_a_sheet_awaiting_a_rescan_is_linked_to_where_it_is_settled(
+        self, qtbot, results_page: ResultsPage, monkeypatch
+    ):
+        from omr_scanner.services import scan_lifecycle
+
+        real = scan_lifecycle.count_cases
+        monkeypatch.setattr(
+            scan_lifecycle, "count_cases",
+            lambda *a, **kw: dataclasses.replace(real(*a, **kw), outstanding=1),
+        )
+        assert f"href='{RESCANS_LINK}'" in results_page._incomplete_warning()
+        opened: list[str] = []
+
+        class Window:
+            @staticmethod
+            def review_rescans(batch_id: str) -> bool:
+                opened.append(batch_id)
+                return True
+
+        monkeypatch.setattr(results_page, "window", Window)
+        assert results_page._on_summary_link(RESCANS_LINK) is True
+        assert opened == [results_page.state.batch_id]
 
     def test_an_absent_candidate_shows_a_dash_not_a_zero(
         self, qtbot, results_page: ResultsPage, project_session, plan

@@ -619,11 +619,27 @@ class SheetViewer(QWidget):
 
     double_clicked = Signal()
 
-    def __init__(self, parent: QWidget | None = None, *, name: str = "markedSheet") -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        name: str = "markedSheet",
+        toolbar: QHBoxLayout | None = None,
+    ) -> None:
+        """Build the view and its buttons.
+
+        Args:
+            parent: The owning widget.
+            name: The prefix of the view's and buttons' object names.
+            toolbar: A row to put the buttons on - an owner's row of its own
+                controls, so they share one line - or ``None`` for a row of
+                the viewer's own above the sheet.
+        """
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.toolbar = QHBoxLayout()
+        own_toolbar = toolbar is None
+        self.toolbar = QHBoxLayout() if toolbar is None else toolbar
         self.view = _ZoomView()
         self.view.setObjectName(f"{name}View")
         self.view.setToolTip(SHEET_HELP)
@@ -652,8 +668,9 @@ class SheetViewer(QWidget):
             button.clicked.connect(action)
             self.toolbar.addWidget(button)
             self.buttons[key] = button
-        self.toolbar.addStretch(1)
-        layout.addLayout(self.toolbar)
+        if own_toolbar:
+            self.toolbar.addStretch(1)
+            layout.addLayout(self.toolbar)
         layout.addWidget(self.view, stretch=1)
         self.set_image(None)
 
@@ -709,18 +726,24 @@ class MarkedSheetPanel(QWidget):
         self._workers: list[MarkedSheetWorker] = []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        # One row: the viewer's fit / zoom / pan buttons, what is on show,
+        # then the larger window and the export - the sheet gets the rest.
         row = QHBoxLayout()
+        row.setSpacing(2)
+        self.viewer = SheetViewer(self, toolbar=row)
         self.status_label = QLabel("Select a candidate to see their marked sheet.")
         self.status_label.setObjectName("markedSheetStatus")
         self.status_label.setWordWrap(True)
+        row.addSpacing(6)
         row.addWidget(self.status_label, stretch=1)
         self.pop_out_button = QToolButton()
         self.pop_out_button.setObjectName("markedSheetPopOutButton")
         self.pop_out_button.setIcon(load_icon("maximize"))
         self.pop_out_button.setText("Larger Window")
-        self.pop_out_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.pop_out_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
         self.pop_out_button.setToolTip(
-            "Open the sheet in a larger window (or double-click the sheet)."
+            "Larger window: open the sheet in a window of its own (or "
+            "double-click the sheet)."
         )
         self.pop_out_button.clicked.connect(self.pop_out)
         row.addWidget(self.pop_out_button)
@@ -730,7 +753,6 @@ class MarkedSheetPanel(QWidget):
         self.export_button.clicked.connect(self.prompt_export)
         row.addWidget(self.export_button)
         layout.addLayout(row)
-        self.viewer = SheetViewer(self)
         self.viewer.view.setToolTip(SHEET_HELP + " Double-click for a larger window.")
         self.viewer.double_clicked.connect(self.pop_out)
         self.view = self.viewer.view

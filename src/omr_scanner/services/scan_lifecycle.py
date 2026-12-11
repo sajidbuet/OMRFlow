@@ -1055,6 +1055,52 @@ def exclude_scan(
     return case
 
 
+def exclude_rejected_scan(
+    database: ProjectDatabase,
+    scan_id: int,
+    *,
+    reviewer: str,
+    reason: RejectionReason,
+    note: str = "",
+    declared_candidate_id: str = "",
+) -> RescanCase:
+    """*No Rescan Coming*: turn a Reject & Rescan case into an exclusion.
+
+    For a sheet rejected for a rescan that will never come - the candidate
+    was expelled, it was the wrong document, a duplicate of a kept script,
+    or the wrong rejection category was simply chosen. The rejection is
+    taken back (:func:`undo_reject`) and the sheet excluded
+    (:func:`exclude_scan`) under one reconciliation refresh; the ledger
+    keeps both steps. The results stop waiting for its rescan.
+
+    Raises:
+        LifecycleError: The scan is not awaiting a rescan, its image is gone,
+            or *Other* has no note - checked before anything is changed.
+        omr_scanner.services.review_store.ReviewError: No reviewer.
+    """
+    name = review_store.validate_reviewer(reviewer)
+    _validated_note(reason, note)
+    state = state_of(database, scan_id)
+    if state is not LifecycleState.REJECTED_PENDING_RESCAN:
+        raise LifecycleError(
+            f"Scan {scan_id} is {state.value}, not awaiting a rescan",
+            user_message="That sheet is not awaiting a rescan.",
+        )
+    with one_refresh():
+        undo_reject(
+            database, scan_id, reviewer=name,
+            note=f"No rescan coming: {reason.label}",
+        )
+        return exclude_scan(
+            database,
+            scan_id,
+            reviewer=name,
+            reason=reason,
+            note=note,
+            declared_candidate_id=declared_candidate_id,
+        )
+
+
 def expelled_candidates(database: ProjectDatabase, batch_id: str) -> frozenset[str]:
     """The Student IDs of the session's sheets excluded as *Candidate expelled*.
 

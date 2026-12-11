@@ -140,6 +140,7 @@ from omr_scanner.gui.review.operational import (
 from omr_scanner.gui.review.provenance_label import ProvenanceLabel
 from omr_scanner.gui.review.rescan import (
     LifecycleHistoryDialog,
+    NoRescanDialog,
     RejectScanDialog,
     RescanPanel,
     SheetPanel,
@@ -862,6 +863,7 @@ class ResolvePage(WorkflowPage):
         self.rescan_panel = RescanPanel()
         self.rescan_panel.use_replacement.connect(self.confirm_replacement_for_case)
         self.rescan_panel.undo_requested.connect(self.undo_reject_for_case)
+        self.rescan_panel.no_rescan_requested.connect(self.prompt_no_rescan_for_case)
         self.rescan_panel.unlink_requested.connect(self.remove_replacement_for_case)
         self.rescan_panel.import_requested.connect(self.prompt_import_rescan)
         self.rescan_panel.compare_toggled.connect(self.show_replacement_image)
@@ -5336,6 +5338,51 @@ class ResolvePage(WorkflowPage):
                 )
         except OMRScannerError as exc:
             report_error(self, exc, context="Undo reject")
+            return False
+        self._after_lifecycle_action(case.scan_id)
+        return True
+
+    def ask_no_rescan(self, case: RescanCase) -> tuple[RejectionReason, str, str] | None:
+        """Ask why no rescan will come. A method so a test can answer it.
+
+        Returns:
+            ``(reason, note, expelled Student ID)``, or ``None`` when cancelled.
+        """
+        dialog = NoRescanDialog(case, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.values()
+
+    def prompt_no_rescan_for_case(self) -> bool:
+        """*No Rescan Coming*: exclude the selected outstanding case for good.
+
+        For a sheet rejected for a rescan that will never arrive - or rejected
+        under the wrong category. See
+        :func:`~omr_scanner.services.scan_lifecycle.exclude_rejected_scan`.
+        """
+        case = self.current_case()
+        database = self.database
+        if (
+            case is None
+            or database is None
+            or case.state is not LifecycleState.REJECTED_PENDING_RESCAN
+        ):
+            return False
+        answer = self.ask_no_rescan(case)
+        if answer is None:
+            return False
+        reason, note, candidate_id = answer
+        try:
+            scan_lifecycle.exclude_rejected_scan(
+                database,
+                case.scan_id,
+                reviewer=self.state.reviewer,
+                reason=reason,
+                note=note,
+                declared_candidate_id=candidate_id,
+            )
+        except OMRScannerError as exc:
+            report_error(self, exc, context="No rescan coming")
             return False
         self._after_lifecycle_action(case.scan_id)
         return True
