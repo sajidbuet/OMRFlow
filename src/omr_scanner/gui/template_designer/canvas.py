@@ -545,13 +545,14 @@ class TemplateCanvasView(QGraphicsView):
         width, height = self._image_size
         if width <= 0 or height <= 0:
             return
-        self._fitted = True
         viewport = self.viewport().size()
         factor = min(viewport.width() / width, viewport.height() / height)
         self._apply_zoom(max(MIN_ZOOM, min(MAX_ZOOM, factor)))
+        self._fitted = True
 
     def _apply_zoom(self, factor: float) -> None:
         factor = max(MIN_ZOOM, min(MAX_ZOOM, factor))
+        self._fitted = False  # any zoom but a fit is the operator's choice
         self._zoom = factor
         self.setTransform(self.transform().fromScale(factor, factor))
         self.zoom_changed.emit(self._zoom)
