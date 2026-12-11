@@ -418,6 +418,8 @@ class WorkflowStep(QAbstractButton):
             tooltip += f"<br>{self._summary}"
         if self._disabled_reason:
             tooltip += f"<br><i>{self._disabled_reason}</i>"
+        if 1 <= self._number <= 9:
+            tooltip += f"<br><span style='color: gray'>Ctrl+{self._number}</span>"
         self.setToolTip(tooltip)
         self.setStatusTip(self._summary or self.display_text)
 

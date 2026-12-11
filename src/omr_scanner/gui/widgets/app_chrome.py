@@ -62,6 +62,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import (
     QFrame,
@@ -98,8 +99,13 @@ LOGO_ACCESSIBLE_NAME = "OMRFlow"
 
 ZOOM_OUT_NAME = "Decrease interface zoom"
 ZOOM_IN_NAME = "Increase interface zoom"
+# Text, not magnifier icons: magnifiers here were read as "zoom the sheet".
+# A-/A+ is the common sign for "make everything (text and controls) bigger".
+ZOOM_OUT_LABEL = "A" + chr(0x2212)
+ZOOM_IN_LABEL = "A+"
 PREVIOUS_NAME = "Previous workflow stage"
 NEXT_NAME = "Next workflow stage"
+ARROW_SHORTCUTS = {PREVIOUS_NAME: "Ctrl+PgUp", NEXT_NAME: "Ctrl+PgDn"}
 
 
 class AppChrome(QWidget):
@@ -337,14 +343,27 @@ class AppChrome(QWidget):
         accessible name - the action supplies the behaviour, the tooltip and
         whether it is available.
         """
-        for button, action, name, icon in (
-            (self.zoom_out_button, zoom_out, ZOOM_OUT_NAME, "zoom-out"),
-            (self.zoom_in_button, zoom_in, ZOOM_IN_NAME, "zoom-in"),
+        for button, action, name, label in (
+            (self.zoom_out_button, zoom_out, ZOOM_OUT_NAME, ZOOM_OUT_LABEL),
+            (self.zoom_in_button, zoom_in, ZOOM_IN_NAME, ZOOM_IN_LABEL),
         ):
             button.setDefaultAction(action)
-            button.setIcon(load_icon(icon))
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            # A default action re-copies its text and icon into the button on
+            # every change (the tooltip's percent): put the short label back.
+            action.changed.connect(
+                lambda button=button, label=label: self._keep_label(button, label)
+            )
+            self._keep_label(button, label)
             button.setAccessibleName(name)
             button.setStatusTip(name)
+
+    @staticmethod
+    def _keep_label(button: QToolButton, label: str) -> None:
+        if button.text() != label:
+            button.setText(label)
+        if not button.icon().isNull():
+            button.setIcon(QIcon())
 
     def apply_ui_scale(self, scale: UiScale) -> None:
         """Resize the whole row - height, controls, icons, gaps - to ``scale``.
@@ -409,10 +428,12 @@ class AppChrome(QWidget):
         self.next_button.setToolTip(self._arrow_tooltip(NEXT_NAME, next_key))
 
     def _arrow_tooltip(self, name: str, key: str | None) -> str:
+        hint = ARROW_SHORTCUTS.get(name, "")
         if key is None:
             return f"{name} (none available)"
         step = self.ribbon.step(key)
-        return f"{name}: {step.display_text}" if step is not None else name
+        text = f"{name}: {step.display_text}" if step is not None else name
+        return f"{text} ({hint})" if hint else text
 
     # ------------------------------------------------------------------
     # Window state

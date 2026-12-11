@@ -122,9 +122,14 @@ class TestACommands:
             if action.menu() is not None and action.menu().title() == "&View"
         )
         texts = [action.text() for action in view.actions() if action.text()]
-        assert texts[:3] == ["Zoom +", "Zoom -", "Zoom 100%"]
-        zoom_texts = [text for text in texts if text.startswith("Zoom")]
-        assert zoom_texts == ["Zoom +", "Zoom -", "Zoom 100%"]
+        expected = [
+            "Interface Larger (A+)",
+            "Interface Smaller (A\u2212)",
+            "Interface 100%",
+        ]
+        assert texts[:3] == expected
+        zoom_texts = [text for text in texts if text.startswith("Interface")]
+        assert zoom_texts == expected
 
     def test_the_zoom_commands_carry_no_keyboard_shortcut(self, window: MainWindow):
         """Ctrl++, Ctrl+- and Ctrl+0 belong to the sheet canvas."""

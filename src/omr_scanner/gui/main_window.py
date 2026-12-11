@@ -97,6 +97,7 @@ from PySide6.QtGui import (
     QDesktopServices,
     QKeySequence,
     QMouseEvent,
+    QShortcut,
 )
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -143,6 +144,7 @@ from omr_scanner.gui.review.rescan import PurgeRejectsDialog
 from omr_scanner.gui.reviewer_dialog import ReviewerDialog
 from omr_scanner.gui.scan.page import ScanPage
 from omr_scanner.gui.settings_dialog import SettingsDialog
+from omr_scanner.gui.shortcut_sheet import ShortcutSheet
 from omr_scanner.gui.template_designer.page import TemplateDesignerPage
 from omr_scanner.gui.theme import Chrome, FontSize
 from omr_scanner.gui.ui_scale import UiScaleManager, set_relative_font
@@ -153,6 +155,7 @@ from omr_scanner.gui.widgets import (
     StatusFooter,
     WorkflowRibbon,
 )
+from omr_scanner.gui.widgets.app_chrome import ZOOM_IN_LABEL, ZOOM_OUT_LABEL
 from omr_scanner.services import (
     ProjectSession,
     adopt_template_if_unambiguous,
@@ -739,6 +742,14 @@ class MainWindow(QMainWindow):
         self.about_action.triggered.connect(self._show_about)
         help_menu.addAction(self.about_action)
 
+        help_menu.addSeparator()
+        self.shortcuts_action = QAction("&Keyboard Shortcuts", self)
+        self.shortcuts_action.setObjectName("keyboardShortcutsAction")
+        self.shortcuts_action.setShortcut(QKeySequence(Qt.Key.Key_F1))
+        self.shortcuts_action.triggered.connect(self.show_shortcut_sheet)
+        help_menu.addAction(self.shortcuts_action)
+
+        self._install_stage_shortcuts()
         self._install_application_menu(file_menu, view_menu, tools_menu, help_menu)
         self.chrome.bind_zoom_actions(self.zoom_out_action, self.zoom_in_action)
         self._sync_zoom_actions()
@@ -760,17 +771,17 @@ class MainWindow(QMainWindow):
         """
         view_menu = self.menuBar().addMenu("&View")
 
-        self.zoom_in_action = QAction(load_icon("zoom-in"), "Zoom +", self)
+        self.zoom_in_action = QAction(f"Interface Larger ({ZOOM_IN_LABEL})", self)
         self.zoom_in_action.setObjectName("zoomInAction")
         self.zoom_in_action.triggered.connect(self.zoom_in_interface)
         view_menu.addAction(self.zoom_in_action)
 
-        self.zoom_out_action = QAction(load_icon("zoom-out"), "Zoom -", self)
+        self.zoom_out_action = QAction(f"Interface Smaller ({ZOOM_OUT_LABEL})", self)
         self.zoom_out_action.setObjectName("zoomOutAction")
         self.zoom_out_action.triggered.connect(self.zoom_out_interface)
         view_menu.addAction(self.zoom_out_action)
 
-        self.zoom_reset_action = QAction("Zoom 100%", self)
+        self.zoom_reset_action = QAction("Interface 100%", self)
         self.zoom_reset_action.setObjectName("zoomResetAction")
         self.zoom_reset_action.triggered.connect(self.reset_interface_zoom)
         view_menu.addAction(self.zoom_reset_action)
@@ -874,6 +885,49 @@ class MainWindow(QMainWindow):
             f"Restore the interface to 100% (currently {percent}%)"
         )
 
+    def _install_stage_shortcuts(self) -> None:
+        """Ctrl+1 ... Ctrl+9 open a stage; Ctrl+PgUp / Ctrl+PgDn step along.
+
+        Window-wide `QShortcut` objects rather than menu actions: the menu has
+        no stage list, and the shortcuts route through the same
+        :meth:`show_page` as a ribbon click, so a stage that cannot be opened
+        by clicking cannot be opened by key either.
+        """
+        self.stage_shortcuts: list[QShortcut] = []
+        for index, spec in enumerate(WORKFLOW_PAGES[:9], start=1):
+            shortcut = QShortcut(QKeySequence(f"Ctrl+{index}"), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(lambda key=spec.key: self.show_page(key))
+            self.stage_shortcuts.append(shortcut)
+        for sequence, slot in (
+            ("Ctrl+PgUp", self.go_to_previous_stage),
+            ("Ctrl+PgDown", self.go_to_next_stage),
+        ):
+            shortcut = QShortcut(QKeySequence(sequence), self)
+            shortcut.setContext(Qt.ShortcutContext.WindowShortcut)
+            shortcut.activated.connect(slot)
+            self.stage_shortcuts.append(shortcut)
+
+    def show_shortcut_sheet(self) -> ShortcutSheet:
+        """Show (non-modally) the list of keyboard shortcuts - F1."""
+        sheet = getattr(self, "_shortcut_sheet", None)
+        if sheet is None:
+            anywhere = [
+                (
+                    action.shortcut().toString(QKeySequence.SequenceFormat.NativeText),
+                    action.text().replace("&", "").removesuffix("..."),
+                )
+                for action in self._shortcut_actions()
+            ]
+            sheet = ShortcutSheet(
+                [spec.title for spec in WORKFLOW_PAGES[:9]], anywhere, parent=self
+            )
+            self._shortcut_sheet = sheet
+        sheet.show()
+        sheet.raise_()
+        sheet.activateWindow()
+        return sheet
+
     def _sync_density_actions(self) -> None:
         """Disable whichever density command would now do nothing."""
         self.density_compact_action.setEnabled(self.ribbon.can_decrease_density())
@@ -921,6 +975,8 @@ class MainWindow(QMainWindow):
                 self.open_project_action,
                 self.settings_action,
                 self.exit_action,
+                self.set_reviewer_action,
+                self.shortcuts_action,
             )
             if not action.shortcut().isEmpty()
         )
