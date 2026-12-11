@@ -57,11 +57,13 @@ from omr_scanner.gui.reports.template_dialog import TemplateMappingDialog
 from omr_scanner.gui.reports.worker import ReportGenerationWorker, ReportJob, ReportRunResult
 from omr_scanner.gui.ui_scale import scale_layout
 from omr_scanner.services import (
+    project_sets,
     reconciliation_store,
     report_store,
     roster_mode,
     rosterless_results,
     scan_sessions,
+    scoring_store,
     session_finish,
     session_scope,
     set_attendance,
@@ -121,6 +123,9 @@ class SetRow:
     rosterless: bool = False
     """The one row of an examination that ignores its candidate list: a
     generated result for every scanned sheet, needing no template."""
+    key_summary: str = ""
+    """The answer-key column's text when one revision cannot describe the row
+    (the combined result of a common list: one verified key per set)."""
 
     @property
     def is_defined(self) -> bool:
@@ -599,8 +604,22 @@ class ReportsPage(WorkflowPage):
                 "layout, and a workbook needs a marks column). Choose one with "
                 "Select Template."
             )
+        keys = scoring_store.verified_keys(database)
+        verified = [
+            f"Set {item.set_code} rev {keys[item.set_code].revision}"
+            for item in scripted
+            if item.has_verified_key and keys.get(item.set_code) is not None
+        ]
+        if verified and overview.has_verified_key:
+            key_summary = "Verified (" + ", ".join(verified) + ")"
+        elif scripted:
+            missing = [f"Set {item.set_code}" for item in scripted if not item.has_verified_key]
+            key_summary = "Not verified: " + ", ".join(missing)
+        else:
+            key_summary = "Not verified"
         return SetRow(
             set_id="", set_code=roster_mode.COMMON_SET_CODE,
+            key_summary=key_summary,
             description="All sets - one common candidate list, one combined result",
             attendance_file=roster.source_name if roster is not None else "",
             template_file=template.template_path if template is not None else "",
@@ -650,14 +669,16 @@ class ReportsPage(WorkflowPage):
         if not self.state.exam_name:
             self.exam_name_label.setText("")
             return
-        defined = sum(1 for row in self.state.sets if row.is_defined)
+        # The project's sets, not the table's rows: an examination with one
+        # common candidate list has a single combined row and still two sets.
+        database = self.database
+        defined = len(project_sets.list_sets(database)) if database is not None else 0
         suffix = (
             f" · {defined} set(s) defined"
             if defined
             else " · no sets defined - see File &gt; Project Configuration..."
         )
         scope_text = ""
-        database = self.database
         if database is not None and self.state.batch_id is not None:
             scope = report_store.session_scope(database, self.state.batch_id)
             if scope.provisional:
@@ -683,7 +704,7 @@ class ReportsPage(WorkflowPage):
         self.set_table.blockSignals(True)
         self.set_table.setRowCount(len(self.state.sets))
         for row, item in enumerate(self.state.sets):
-            key_status = (
+            key_status = item.key_summary or (
                 f"Verified (rev {item.key_revision})"
                 if item.has_verified_key
                 else "Not verified"
@@ -695,7 +716,7 @@ class ReportsPage(WorkflowPage):
                 item.set_code,
                 item.description,
                 source,
-                str(item.candidate_count) if item.is_defined else "-",
+                str(item.candidate_count) if item.is_defined or item.candidate_count else "-",
                 str(item.script_count),
                 str(item.scored_count),
                 key_status,

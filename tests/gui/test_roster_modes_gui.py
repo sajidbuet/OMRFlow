@@ -164,3 +164,28 @@ def test_common_list_gives_one_combined_row(
         assert "Answer Key - Set A" in workbook.sheetnames
     finally:
         workbook.close()
+
+
+def test_the_common_row_names_the_sets_their_keys_and_the_candidates(
+    project_session: ProjectSession, reports_page: ReportsPage
+) -> None:
+    from omr_scanner.services import project_sets
+
+    database = project_session.database
+    project_sets.add_set(database, "A")
+    project_sets.add_set(database, "B")
+    roster_mode.set_roster_mode(database, roster_mode.RosterMode.COMMON, set_by=OPERATOR)
+    reports_page.refresh_table()
+    heading = reports_page.exam_name_label.text()
+    assert "no sets defined" not in heading
+    assert "2 set(s) defined" in heading
+    (row,) = reports_page.state.sets
+    cells = [
+        reports_page.set_table.item(0, column).text()
+        for column in range(reports_page.set_table.columnCount())
+    ]
+    # One verified key, for the one set scripts were read as - named, with
+    # its own revision (not "rev 0").
+    assert "Verified (Set A rev 1)" in cells
+    assert row.candidate_count == 3
+    assert "3" in cells
