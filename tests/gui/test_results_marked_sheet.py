@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QMessageBox
 from tests.gui import test_scoring_pages as scoring_pages
@@ -192,3 +193,96 @@ class TestAnnotateScripts:
         assert scored.annotate_scripts_to(tmp_path / "one", "png")
         qtbot.waitUntil(lambda: scored.last_annotation is not None, timeout=60_000)
         assert [path.name for path in scored.last_annotation.written] == ["10001_Set-A.png"]
+
+
+@pytest.fixture
+def shown(qtbot, scored: ResultsPage):
+    """The page on screen, the sheet of 10002 drawn in the Marked sheet tab."""
+    scored.resize(1400, 900)
+    scored.show()
+    qtbot.waitExposed(scored)
+    select(scored, "10002")
+    with qtbot.waitSignal(scored.marked_sheet.loaded, timeout=20_000):
+        open_sheet_tab(qtbot, scored)
+    assert scored.marked_sheet.image is not None
+    return scored
+
+
+class TestTheViewerControls:
+    def test_the_sheet_opens_fitted_to_its_width(self, shown: ResultsPage):
+        view = shown.marked_sheet.view
+        image = shown.marked_sheet.image
+        assert view.mode == "width"
+        expected = (view.viewport().width() - 2) / image.width()
+        assert view.zoom() == pytest.approx(expected, rel=0.01)
+        assert view.verticalScrollBar().value() == view.verticalScrollBar().minimum()
+
+    def test_fit_height_shows_the_whole_page(self, qtbot, shown: ResultsPage):
+        viewer = shown.marked_sheet.viewer
+        qtbot.mouseClick(viewer.buttons["fit_height"], Qt.MouseButton.LeftButton)
+        view = viewer.view
+        assert view.mode == "height"
+        expected = (view.viewport().height() - 2) / shown.marked_sheet.image.height()
+        assert view.zoom() == pytest.approx(expected, rel=0.01)
+        qtbot.mouseClick(viewer.buttons["fit_width"], Qt.MouseButton.LeftButton)
+        assert view.mode == "width"
+
+    def test_zoom_buttons(self, qtbot, shown: ResultsPage):
+        viewer = shown.marked_sheet.viewer
+        before = viewer.view.zoom()
+        qtbot.mouseClick(viewer.buttons["zoom_in"], Qt.MouseButton.LeftButton)
+        assert viewer.view.zoom() == pytest.approx(before * 1.25)
+        assert viewer.view.mode == "manual"
+        qtbot.mouseClick(viewer.buttons["zoom_out"], Qt.MouseButton.LeftButton)
+        assert viewer.view.zoom() == pytest.approx(before)
+
+    def test_pan_buttons(self, qtbot, shown: ResultsPage):
+        viewer = shown.marked_sheet.viewer
+        view = viewer.view
+        vertical, horizontal = view.verticalScrollBar(), view.horizontalScrollBar()
+        qtbot.mouseClick(viewer.buttons["down"], Qt.MouseButton.LeftButton)
+        assert vertical.value() > vertical.minimum()
+        moved = vertical.value()
+        qtbot.mouseClick(viewer.buttons["up"], Qt.MouseButton.LeftButton)
+        assert vertical.value() < moved
+        for _ in range(3):
+            qtbot.mouseClick(viewer.buttons["zoom_in"], Qt.MouseButton.LeftButton)
+        start = horizontal.value()
+        qtbot.mouseClick(viewer.buttons["right"], Qt.MouseButton.LeftButton)
+        assert horizontal.value() > start
+        panned = horizontal.value()
+        qtbot.mouseClick(viewer.buttons["left"], Qt.MouseButton.LeftButton)
+        assert horizontal.value() < panned
+
+    def test_the_controls_wait_for_a_sheet(self, qtbot, scored: ResultsPage):
+        viewer = scored.marked_sheet.viewer
+        assert not any(button.isEnabled() for button in viewer.buttons.values())
+        assert not scored.marked_sheet.pop_out_button.isEnabled()
+
+
+class TestTheLargerWindow:
+    def test_double_click_pops_the_sheet_out(self, qtbot, shown: ResultsPage):
+        view = shown.marked_sheet.view
+        qtbot.mouseDClick(view.viewport(), Qt.MouseButton.LeftButton)
+        window = shown.marked_sheet.sheet_window
+        assert window is not None and window.isVisible()
+        assert window.viewer.view.has_image()
+        assert window.viewer.view.mode == "width"
+        assert "10002" in window.windowTitle()
+        # Larger than the tab it came from.
+        assert window.viewer.view.viewport().width() > view.viewport().width()
+
+    def test_the_window_follows_the_selection(self, qtbot, shown: ResultsPage):
+        assert shown.marked_sheet.pop_out()
+        window = shown.marked_sheet.sheet_window
+        with qtbot.waitSignal(shown.marked_sheet.loaded, timeout=20_000):
+            select(shown, "10001")
+        assert "10001" in window.windowTitle()
+
+    def test_double_click_in_the_window_closes_it(self, qtbot, shown: ResultsPage):
+        assert shown.marked_sheet.pop_out_button.isEnabled()
+        qtbot.mouseClick(shown.marked_sheet.pop_out_button, Qt.MouseButton.LeftButton)
+        window = shown.marked_sheet.sheet_window
+        qtbot.waitExposed(window)
+        qtbot.mouseDClick(window.viewer.view.viewport(), Qt.MouseButton.LeftButton)
+        assert not window.isVisible()

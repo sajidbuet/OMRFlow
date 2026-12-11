@@ -30,8 +30,11 @@ produced them, because that is how the work was sequenced and how
   beside it (orange-edged when corrected on Resolve); and the calculation
   ("N correct x 1 - M wrong x 0.5 = T", plus "Raised to the minimum" when
   clamped) in a white box beside the set code. Expelled candidates' scripts
-  are stamped EXPELLED with no calculation. Wheel to zoom, double-click for
-  100%; *Export Image...* saves PNG or JPEG.
+  are stamped EXPELLED with no calculation. Wheel to zoom;
+  *Export Image...* saves PNG or JPEG. The sheet opens fitted to its
+  width, with *Fit Width*, *Fit Height*, zoom and pan buttons (no scroll wheel
+  needed); double-click it (or *Larger Window*) to pop it out into a large
+  window that follows the selection - double-click there to close it.
 - **Results: Annotate Scripts...** writes every listed candidate's marked
   sheet to a folder as PNG or JPEG, in the background with progress and
   Cancel (the filter and search narrow what is written).

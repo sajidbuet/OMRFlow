@@ -43,6 +43,7 @@ from PySide6.QtGui import (
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
+    QDialog,
     QFileDialog,
     QGraphicsPixmapItem,
     QGraphicsScene,
@@ -51,6 +52,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -478,8 +480,29 @@ class AnnotateWorker(QThread):
 # ----------------------------------------------------------------------
 # The tab
 # ----------------------------------------------------------------------
+class FitMode:
+    """How the view keeps the sheet sized as it is resized."""
+
+    WIDTH = "width"
+    HEIGHT = "height"
+    MANUAL = "manual"
+
+
+ZOOM_STEP = 1.25
+"""How much one zoom click (or wheel notch) magnifies."""
+
+PAN_FRACTION = 0.25
+"""How far one pan click moves, as a fraction of the visible area."""
+
+
 class _ZoomView(QGraphicsView):
-    """A picture that zooms with the wheel; double-click fits it again."""
+    """A picture that zooms and pans; fits the sheet's width by default.
+
+    Signals:
+        double_clicked: The picture was double-clicked.
+    """
+
+    double_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -490,39 +513,181 @@ class _ZoomView(QGraphicsView):
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
-        self._fitted = True
+        # Always room for the vertical bar, so fitting the width never makes a
+        # bar appear that then needs a horizontal one.
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.mode = FitMode.WIDTH
 
     def set_image(self, image: QImage | None) -> None:
+        """Show ``image`` (or nothing), fitted to the width."""
         self._item.setPixmap(QPixmap.fromImage(image) if image is not None else QPixmap())
         self.scene().setSceneRect(self._item.boundingRect())
-        self.fit()
+        self.fit_width()
 
     def has_image(self) -> bool:
+        """Whether a picture is on show."""
         return not self._item.pixmap().isNull()
 
-    def fit(self) -> None:
-        self._fitted = True
-        if self.has_image():
-            self.fitInView(self._item, Qt.AspectRatioMode.KeepAspectRatio)
+    def zoom(self) -> float:
+        """Screen pixels per sheet pixel."""
+        return float(self.transform().m11())
+
+    def _set_zoom(self, factor: float) -> None:
+        self.resetTransform()
+        self.scale(factor, factor)
+
+    def fit_width(self) -> None:
+        """Make the sheet's width fill the view; show its top."""
+        self.mode = FitMode.WIDTH
+        width = self._item.pixmap().width()
+        if not width:
+            return
+        self._set_zoom(max(self.viewport().width() - 2, 1) / width)
+        self.verticalScrollBar().setValue(self.verticalScrollBar().minimum())
+
+    def fit_height(self) -> None:
+        """Make the sheet's height fill the view - the whole page at once."""
+        self.mode = FitMode.HEIGHT
+        height = self._item.pixmap().height()
+        if not height:
+            return
+        self._set_zoom(max(self.viewport().height() - 2, 1) / height)
+        self.centerOn(self._item)
+
+    def zoom_by(self, factor: float, *, under_mouse: bool = False) -> None:
+        """Magnify by ``factor`` about the centre (or the mouse)."""
+        if not self.has_image():
+            return
+        self.mode = FitMode.MANUAL
+        anchor = (
+            QGraphicsView.ViewportAnchor.AnchorUnderMouse
+            if under_mouse
+            else QGraphicsView.ViewportAnchor.AnchorViewCenter
+        )
+        self.setTransformationAnchor(anchor)
+        self.scale(factor, factor)
+        self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
+
+    def zoom_in(self) -> None:
+        """One step closer."""
+        self.zoom_by(ZOOM_STEP)
+
+    def zoom_out(self) -> None:
+        """One step further away."""
+        self.zoom_by(1 / ZOOM_STEP)
+
+    def pan(self, horizontal: int, vertical: int) -> None:
+        """Move the view a quarter of a screen per step (``-1``, ``0`` or ``1``)."""
+        for bar, direction, extent in (
+            (self.horizontalScrollBar(), horizontal, self.viewport().width()),
+            (self.verticalScrollBar(), vertical, self.viewport().height()),
+        ):
+            if direction:
+                bar.setValue(bar.value() + int(direction * extent * PAN_FRACTION))
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         if not self.has_image():
             return
-        factor = 1.2 if event.angleDelta().y() > 0 else 1 / 1.2
-        self._fitted = False
-        self.scale(factor, factor)
+        step = ZOOM_STEP if event.angleDelta().y() > 0 else 1 / ZOOM_STEP
+        self.zoom_by(step, under_mouse=True)
 
     def mouseDoubleClickEvent(self, _event: object) -> None:
-        if self._fitted:
-            self._fitted = False
-            self.resetTransform()
-        else:
-            self.fit()
+        self.double_clicked.emit()
 
     def resizeEvent(self, event: object) -> None:
         super().resizeEvent(event)  # type: ignore[arg-type]
-        if self._fitted:
-            self.fit()
+        if self.mode == FitMode.WIDTH:
+            self.fit_width()
+        elif self.mode == FitMode.HEIGHT:
+            self.fit_height()
+
+
+SHEET_HELP = (
+    "Green: the right answer. Red cross: the candidate's wrong mark. Dashed "
+    "green: the answer to a question left blank. Orange-edged label: an answer "
+    "corrected on Resolve. Blue boxes: the alignment markers. Zoom with the "
+    "buttons or the wheel; pan with the arrows or by dragging."
+)
+
+
+class SheetViewer(QWidget):
+    """A marked sheet with buttons to fit, zoom and pan - no wheel needed.
+
+    Signals:
+        double_clicked: The sheet was double-clicked.
+    """
+
+    double_clicked = Signal()
+
+    def __init__(self, parent: QWidget | None = None, *, name: str = "markedSheet") -> None:
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.toolbar = QHBoxLayout()
+        self.view = _ZoomView()
+        self.view.setObjectName(f"{name}View")
+        self.view.setToolTip(SHEET_HELP)
+        self.view.double_clicked.connect(self.double_clicked)
+        self.buttons: dict[str, QToolButton] = {}
+        for key, text, icon, tip, action in (
+            ("fit_width", "Fit Width", "", "Make the sheet as wide as the view.",
+             self.view.fit_width),
+            ("fit_height", "Fit Height", "", "Show the whole height of the sheet.",
+             self.view.fit_height),
+            ("zoom_in", "", "zoom-in", "Zoom in.", self.view.zoom_in),
+            ("zoom_out", "", "zoom-out", "Zoom out.", self.view.zoom_out),
+            ("left", "\u2190", "", "Pan left.", lambda: self.view.pan(-1, 0)),
+            ("up", "\u2191", "", "Pan up.", lambda: self.view.pan(0, -1)),
+            ("down", "\u2193", "", "Pan down.", lambda: self.view.pan(0, 1)),
+            ("right", "\u2192", "", "Pan right.", lambda: self.view.pan(1, 0)),
+        ):
+            button = QToolButton()
+            button.setObjectName(f"{name}_{key}")
+            if icon:
+                button.setIcon(load_icon(icon))
+            else:
+                button.setText(text)
+            button.setToolTip(tip)
+            button.setAutoRepeat(key in ("zoom_in", "zoom_out", "left", "up", "down", "right"))
+            button.clicked.connect(action)
+            self.toolbar.addWidget(button)
+            self.buttons[key] = button
+        self.toolbar.addStretch(1)
+        layout.addLayout(self.toolbar)
+        layout.addWidget(self.view, stretch=1)
+        self.set_image(None)
+
+    def set_image(self, image: QImage | None) -> None:
+        """Show ``image`` fitted to the width, or nothing."""
+        self.view.set_image(image)
+        for button in self.buttons.values():
+            button.setEnabled(image is not None)
+
+
+class MarkedSheetWindow(QDialog):
+    """The marked sheet in its own large window. Double-click closes it."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("markedSheetWindow")
+        self.setWindowTitle("Marked sheet")
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
+        self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
+        layout = QVBoxLayout(self)
+        self.viewer = SheetViewer(self, name="markedSheetWindow")
+        self.viewer.view.setToolTip(SHEET_HELP + " Double-click to close this window.")
+        self.viewer.double_clicked.connect(self.close)
+        layout.addWidget(self.viewer)
+        screen = self.screen().availableGeometry() if self.screen() else None
+        if screen is not None:
+            self.resize(int(screen.width() * 0.7), int(screen.height() * 0.9))
+        else:
+            self.resize(1100, 1000)
+
+    def show_sheet(self, image: QImage | None, title: str) -> None:
+        """Show ``image``, titled ``title``."""
+        self.setWindowTitle(f"Marked sheet - {title}" if title else "Marked sheet")
+        self.viewer.set_image(image)
 
 
 class MarkedSheetPanel(QWidget):
@@ -549,26 +714,28 @@ class MarkedSheetPanel(QWidget):
         self.status_label.setObjectName("markedSheetStatus")
         self.status_label.setWordWrap(True)
         row.addWidget(self.status_label, stretch=1)
-        self.fit_button = QPushButton("Fit")
-        self.fit_button.setObjectName("markedSheetFitButton")
-        self.fit_button.setToolTip("Show the whole sheet (double-click the sheet to toggle 100%).")
-        row.addWidget(self.fit_button)
+        self.pop_out_button = QToolButton()
+        self.pop_out_button.setObjectName("markedSheetPopOutButton")
+        self.pop_out_button.setIcon(load_icon("maximize"))
+        self.pop_out_button.setText("Larger Window")
+        self.pop_out_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.pop_out_button.setToolTip(
+            "Open the sheet in a larger window (or double-click the sheet)."
+        )
+        self.pop_out_button.clicked.connect(self.pop_out)
+        row.addWidget(self.pop_out_button)
         self.export_button = QPushButton(load_icon("save"), "Export Image...")
         self.export_button.setObjectName("exportMarkedSheetButton")
         self.export_button.setToolTip("Save this marked sheet as a PNG or JPEG image.")
         self.export_button.clicked.connect(self.prompt_export)
         row.addWidget(self.export_button)
         layout.addLayout(row)
-        self.view = _ZoomView()
-        self.view.setObjectName("markedSheetView")
-        self.view.setToolTip(
-            "Green: the right answer. Red cross: the candidate's wrong mark. "
-            "Dashed green: the answer to a question left blank. Orange-edged "
-            "label: an answer corrected on Resolve. Blue boxes: the "
-            "alignment markers. Wheel to zoom, drag to pan, double-click for 100%."
-        )
-        self.fit_button.clicked.connect(self.view.fit)
-        layout.addWidget(self.view, stretch=1)
+        self.viewer = SheetViewer(self)
+        self.viewer.view.setToolTip(SHEET_HELP + " Double-click for a larger window.")
+        self.viewer.double_clicked.connect(self.pop_out)
+        self.view = self.viewer.view
+        layout.addWidget(self.viewer, stretch=1)
+        self.sheet_window: MarkedSheetWindow | None = None
         self._refresh_enabled()
 
     @property
@@ -591,7 +758,7 @@ class MarkedSheetPanel(QWidget):
         self._image = None
         if self._worker is not None:
             self._worker = None
-        self.view.set_image(None)
+        self.viewer.set_image(None)
         self.status_label.setText(message)
         self._refresh_enabled()
 
@@ -605,7 +772,7 @@ class MarkedSheetPanel(QWidget):
             return False
         self._job = job
         self._image = None
-        self.view.set_image(None)
+        self.viewer.set_image(None)
         if self._template is None:
             self.status_label.setText("Load the project's template to draw the sheet.")
             self._refresh_enabled()
@@ -631,7 +798,9 @@ class MarkedSheetPanel(QWidget):
             return  # superseded by a later selection
         self._worker = None
         self._image = sheet.image
-        self.view.set_image(sheet.image)
+        self.viewer.set_image(sheet.image)
+        if self.sheet_window is not None and self.sheet_window.isVisible():
+            self.sheet_window.show_sheet(sheet.image, self._title())
         if sheet.image is None:
             self.status_label.setText(f"<b>{sheet.job.candidate_id}</b>: {sheet.error}")
         else:
@@ -642,9 +811,27 @@ class MarkedSheetPanel(QWidget):
         self._refresh_enabled()
         self.loaded.emit()
 
+    def _title(self) -> str:
+        job = self._job
+        if job is None:
+            return ""
+        return job.heading + (" - EXPELLED" if job.expelled else "")
+
+    def pop_out(self, _checked: bool = False) -> bool:
+        """Show the sheet in a larger window, which follows the selection."""
+        if self._image is None:
+            return False
+        if self.sheet_window is None:
+            self.sheet_window = MarkedSheetWindow(self)
+        self.sheet_window.show_sheet(self._image, self._title())
+        self.sheet_window.show()
+        self.sheet_window.raise_()
+        self.sheet_window.activateWindow()
+        return True
+
     def _refresh_enabled(self) -> None:
         self.export_button.setEnabled(self._image is not None)
-        self.fit_button.setEnabled(self._image is not None)
+        self.pop_out_button.setEnabled(self._image is not None)
 
     def prompt_export(self, _checked: bool = False) -> bool:
         """Ask where to save the sheet on show, and save it."""
