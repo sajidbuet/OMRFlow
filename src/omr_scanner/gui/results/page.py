@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -69,6 +69,7 @@ from omr_scanner.gui.reports.worker import (
 from omr_scanner.gui.results.dashboard import DashboardInputs, ResultsDashboard
 from omr_scanner.gui.results.policy_dialog import ScoringPolicyDialog
 from omr_scanner.gui.results.worker import ScoringResult, ScoringWorker
+from omr_scanner.gui.table_fill import bulk_fill
 from omr_scanner.gui.theme import Spacing
 from omr_scanner.gui.ui_scale import scale_layout
 from omr_scanner.services import (
@@ -88,6 +89,8 @@ from omr_scanner.services import (
 from omr_scanner.services.answer_key import AnswerKeyError, QuestionPlan, plan_for
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from collections.abc import Collection, Sequence
+
     from omr_scanner.domain.scoring import ResultCounts
     from omr_scanner.domain.template import OmrTemplate
     from omr_scanner.gui.pages.catalog import WorkflowPageSpec
@@ -106,6 +109,9 @@ def plan_or_none(template: OmrTemplate | None) -> QuestionPlan | None:
     except AnswerKeyError:
         return None
 
+
+SEARCH_DELAY_MS = 300
+"""How long typing in the search box must pause before the table is searched."""
 
 RESULT_COLUMNS: tuple[str, ...] = (
     "Candidate",
@@ -311,14 +317,21 @@ class ResultsPage(WorkflowPage):
         self.filter_combo.setObjectName("resultsFilterCombo")
         for label, _, _ in _FILTERS:
             self.filter_combo.addItem(label)
-        self.filter_combo.currentIndexChanged.connect(self.refresh_table)
+        self.filter_combo.currentIndexChanged.connect(self.refresh_view)
         filters.addWidget(self.filter_combo, stretch=1)
 
         self.search_box = QLineEdit()
         self.search_box.setObjectName("resultsSearchBox")
         self.search_box.setPlaceholderText("Search by candidate ID or name...")
         self.search_box.setClearButtonEnabled(True)
-        self.search_box.textChanged.connect(self.refresh_table)
+        # Searched once typing pauses (Enter searches at once): a search that
+        # matches thousands of candidates re-reads and refills the table.
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(SEARCH_DELAY_MS)
+        self._search_timer.timeout.connect(self.refresh_view)
+        self.search_box.textChanged.connect(lambda _text: self._search_timer.start())
+        self.search_box.returnPressed.connect(self._search_now)
         filters.addWidget(self.search_box, stretch=1)
         layout.addLayout(filters)
 
@@ -893,6 +906,51 @@ class ResultsPage(WorkflowPage):
     # ------------------------------------------------------------------
     # The table
     # ------------------------------------------------------------------
+    def _search_now(self) -> None:
+        self._search_timer.stop()
+        self.refresh_view()
+
+    @staticmethod
+    def _filtered(
+        everything: Sequence[StoredResult],
+        statuses: Collection[ResultStatus],
+        attention: bool,
+        text: str,
+    ) -> list[StoredResult]:
+        return [
+            item
+            for item in everything
+            if (not statuses or item.status in statuses)
+            and (not attention or item.is_stale or item.status is ResultStatus.BLOCKED)
+            and (
+                not text
+                or text in item.candidate_id.casefold()
+                or text in item.display_name.casefold()
+            )
+        ]
+
+    def refresh_view(self) -> None:
+        """Apply the filter and search to the results already read.
+
+        Reading the results re-derives every sheet's answers to judge whether
+        a mark is stale - seconds for thousands of sheets - so a search or a
+        filter change only filters what :meth:`refresh_table` last read.
+        """
+        if not self.state.every_result:
+            self.refresh_table()
+            return
+        selected = self.selected_result()
+        keep = selected.candidate_id if selected else None
+        _, statuses, attention = _FILTERS[max(0, self.filter_combo.currentIndex())]
+        self.state.results = self._filtered(
+            self.state.every_result,
+            statuses,
+            attention,
+            self.search_box.text().strip().casefold(),
+        )
+        self._rebuild_table()
+        self._restore_selection(keep)
+
     def refresh_table(self) -> None:
         """Re-read the results and rebuild the table."""
         database = self.database
@@ -928,17 +986,7 @@ class ResultsPage(WorkflowPage):
             # it is taken before filtering and from this same read.
             self.state.counts = scoring_store.summarise(everything)
             self.state.every_result = tuple(everything)
-            self.state.results = [
-                item
-                for item in everything
-                if (not statuses or item.status in statuses)
-                and (not attention or item.is_stale or item.status is ResultStatus.BLOCKED)
-                and (
-                    not text
-                    or text in item.candidate_id.casefold()
-                    or text in item.display_name.casefold()
-                )
-            ]
+            self.state.results = self._filtered(everything, statuses, attention, text)
         self._rebuild_table()
         self._restore_selection(keep)
         self._refresh_summary()
@@ -994,6 +1042,16 @@ class ResultsPage(WorkflowPage):
 
     def _rebuild_table(self) -> None:
         """Fill the table from the current results."""
+        with bulk_fill(self.table):
+            self._fill_rows()
+        outstanding = sum(
+            1
+            for item in self.state.results
+            if item.is_stale or item.status is ResultStatus.BLOCKED
+        )
+        self._after_fill(outstanding)
+
+    def _fill_rows(self) -> None:
         self.table.blockSignals(True)
         self.table.clearSelection()
         self.table.setCurrentCell(-1, -1)
@@ -1023,11 +1081,8 @@ class ResultsPage(WorkflowPage):
                     cell.setToolTip(attention)
                 self.table.setItem(row, column, cell)
         self.table.blockSignals(False)
-        outstanding = sum(
-            1
-            for item in self.state.results
-            if item.is_stale or item.status is ResultStatus.BLOCKED
-        )
+
+    def _after_fill(self, outstanding: int) -> None:
         self.count_label.setText(
             f"{len(self.state.results)} row(s) shown"
             + (f" · {outstanding} needing attention" if outstanding else "")

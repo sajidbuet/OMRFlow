@@ -949,3 +949,81 @@ class TestExpellingFromAttendance:
         assert "170505" in scan_lifecycle.expelled_candidates(
             page.database, page.state.batch_id
         )
+
+
+class TestCandidateWasExpelledButton:
+    def test_confirm_cancels_the_script_and_records_it(
+        self, qtbot, page: AttendancePage, monkeypatch
+    ):
+        from omr_scanner.domain.scan_lifecycle import LifecycleState
+        from omr_scanner.services import scan_lifecycle
+
+        asked: list[tuple] = []
+        monkeypatch.setattr(
+            page, "confirm_candidate_expelled", lambda *a: asked.append(a) or True
+        )
+        page.status_filter.setCurrentIndex(0)
+        select(page, "170504")
+        scan_id = next(e for e in page.state.entries if e.candidate_id == "170504").scripts[
+            0
+        ].script.scan_id
+        assert page.expelled_button.isEnabled()
+        assert page.mark_candidate_expelled() is True
+        assert asked and asked[0][0] == "170504" and asked[0][2] == 1
+        assert scan_lifecycle.state_of(page.database, scan_id) is LifecycleState.EXCLUDED
+        assert "170504" in scan_lifecycle.expelled_candidates(
+            page.database, page.state.batch_id
+        )
+        statuses = {
+            page.table.item(r, 1).text(): page.table.item(r, 0).text()
+            for r in range(page.table.rowCount())
+        }
+        assert statuses["170504"] == "✖ Expelled"
+
+    def test_cancel_changes_nothing(self, page: AttendancePage, monkeypatch):
+        from omr_scanner.services import scan_lifecycle
+
+        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *a: False)
+        select(page, "170504")
+        assert page.mark_candidate_expelled() is False
+        assert not scan_lifecycle.expelled_candidates(page.database, page.state.batch_id)
+
+    def test_a_script_rejected_for_a_rescan_is_taken_back_and_cancelled(
+        self, page: AttendancePage, monkeypatch
+    ):
+        from omr_scanner.domain.scan_lifecycle import LifecycleState, RejectionReason
+        from omr_scanner.services import scan_lifecycle
+
+        entry = next(e for e in page.state.all_entries or page.state.entries
+                     if e.candidate_id == "170504")
+        scan_id = entry.scripts[0].script.scan_id
+        scan_lifecycle.reject_scan(
+            page.database, scan_id, reviewer="Dr. A. Rahman",
+            reason=RejectionReason.POOR_QUALITY,
+        )
+        page.refresh_table()
+        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *a: True)
+        page.status_filter.setCurrentIndex(0)
+        select(page, "170504")
+        assert page.mark_candidate_expelled() is True
+        assert scan_lifecycle.state_of(page.database, scan_id) is LifecycleState.EXCLUDED
+        assert "170504" in scan_lifecycle.expelled_candidates(
+            page.database, page.state.batch_id
+        )
+
+    def test_a_candidate_without_a_script_can_be_expelled(
+        self, page: AttendancePage, monkeypatch
+    ):
+        from omr_scanner.services import scan_lifecycle
+
+        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *a: True)
+        page.status_filter.setCurrentIndex(0)
+        missing = next(
+            e.candidate_id for e in page.state.entries
+            if e.is_registered and not e.scripts
+        )
+        select(page, missing)
+        assert page.mark_candidate_expelled() is True
+        assert missing in scan_lifecycle.expelled_candidates(
+            page.database, page.state.batch_id
+        )

@@ -1111,6 +1111,17 @@ class AttendancePage(WorkflowPage):
         )
         self.dismiss_button.clicked.connect(self.toggle_dismissed)
         buttons.addWidget(self.dismiss_button)
+
+        self.expelled_button = QPushButton("Candidate was expelled")
+        self.expelled_button.setObjectName("candidateExpelledButton")
+        self.expelled_button.setToolTip(
+            "Record that this candidate was expelled. Every script of theirs is "
+            "cancelled (excluded for good - a sheet rejected for a rescan is "
+            "taken back first), and the results show EXPELLED instead of ABS. "
+            "You are asked to confirm."
+        )
+        self.expelled_button.clicked.connect(self.mark_candidate_expelled)
+        buttons.addWidget(self.expelled_button)
         buttons.addStretch(1)
         layout.addLayout(buttons)
 
@@ -3608,6 +3619,102 @@ class AttendancePage(WorkflowPage):
             reason_text=self.reason_text.text(),
         )
 
+    def confirm_candidate_expelled(self, candidate_id: str, name: str, scripts: int) -> bool:
+        """Ask before recording an expulsion. A method so a test can answer it."""
+        who = f"{candidate_id}" + (f" ({name})" if name else "")
+        what = (
+            f"Their {scripts} script(s) will be cancelled - excluded for good, no "
+            "rescan expected. Nothing is deleted; Restore undoes it.\n\n"
+            if scripts
+            else "No script of theirs is in this session; the expulsion is recorded "
+            "against their Student ID.\n\n"
+        )
+        answer = QMessageBox.question(
+            self,
+            "Candidate was expelled",
+            f"Record candidate {who} as EXPELLED?\n\n{what}"
+            "The results will show EXPELLED instead of ABS.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def mark_candidate_expelled(self) -> bool:
+        """*Candidate was expelled*: cancel every script of theirs, then record it."""
+        entry = self._selected_entry()
+        database = self.database
+        roster = self.state.roster
+        if (
+            entry is None
+            or database is None
+            or roster is None
+            or self.state.batch_id is None
+            or not entry.candidate_id
+        ):
+            return False
+        candidate_id = entry.candidate_id
+        scan_ids = [view.script.scan_id for view in entry.scripts]
+        states = {scan_id: scan_lifecycle.state_of(database, scan_id) for scan_id in scan_ids}
+        cancellable = [
+            scan_id
+            for scan_id, state in states.items()
+            if state
+            in (
+                LifecycleState.ACTIVE,
+                LifecycleState.DEFERRED,
+                LifecycleState.REJECTED_PENDING_RESCAN,
+            )
+        ]
+        if not self.confirm_candidate_expelled(
+            candidate_id, entry.display_name, len(cancellable)
+        ):
+            return False
+        note = self.reason_text.text().strip()
+        operator = self.state.operator
+        try:
+            for scan_id in cancellable:
+                if states[scan_id] is LifecycleState.REJECTED_PENDING_RESCAN:
+                    # Rejected for a rescan by mistake: take that back first,
+                    # then cancel the script.
+                    scan_lifecycle.undo_reject(database, scan_id, reviewer=operator)
+                scan_lifecycle.exclude_scan(
+                    database,
+                    scan_id,
+                    reviewer=operator,
+                    reason=RejectionReason.EXPELLED,
+                    note=note,
+                    declared_candidate_id=candidate_id,
+                )
+            reconciliation_store.dismiss_entry(
+                database,
+                roster.roster_id,
+                self.state.batch_id,
+                candidate_id,
+                operator=operator,
+                reason=ReconciliationReason.EXPELLED,
+                reason_text=note or "Candidate expelled - script cancelled",
+            )
+        except OMRScannerError as exc:
+            QMessageBox.warning(self, "Expulsion not recorded", exc.user_message or str(exc))
+            self.refresh_table(keep=candidate_id)
+            return False
+        _LOGGER.info(
+            "Candidate expelled from Attendance: scripts cancelled=%d", len(cancellable)
+        )
+        self.state.all_entries = None
+        self.state.scope = None
+        self.state.outside = None
+        self.refresh_table(keep=candidate_id)
+        self.table_count_label.setText(
+            f"Candidate <b>{html.escape(candidate_id)}</b> recorded as expelled"
+            + (f"; {len(cancellable)} script(s) cancelled." if cancellable else ".")
+        )
+        self.resolution_recorded.emit()
+        if cancellable:
+            self.lifecycle_changed.emit(cancellable[0])
+        self.reconciled.emit()
+        return True
+
     def toggle_dismissed(self) -> bool:
         """Accept this exception as-is, or put it back on the list."""
         entry = self._selected_entry()
@@ -3719,6 +3826,12 @@ class AttendancePage(WorkflowPage):
         self.exclude_button.setEnabled(has_scripts and writable)
         self.attendance_button.setEnabled(registered)
         self.dismiss_button.setEnabled(bool(entry and entry.status.is_exception))
+        self.expelled_button.setEnabled(
+            bool(entry and entry.candidate_id and entry.is_registered)
+            and writable
+            and bool(self.state.operator)
+            and not (entry is not None and self._is_expelled(entry))
+        )
         self.inspect_button.setEnabled(self._selected_scan_id() is not None)
         lead = self._selected_lead()
         self.lead_button.setEnabled(lead is not None)

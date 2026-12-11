@@ -1060,13 +1060,32 @@ def expelled_candidates(database: ProjectDatabase, batch_id: str) -> frozenset[s
     scan session. A case is known by its declared ID, else its fully read
     recognised one; an expelled sheet with neither names nobody.
     """
-    return frozenset(
+    from omr_scanner.database.models import ReconciliationDecision
+    from omr_scanner.services import session_population
+
+    by_sheet = {
         case.identity
         for case in _session_cases_of(database, batch_id).values()
         if case.state is LifecycleState.EXCLUDED
         and case.reason is RejectionReason.EXPELLED
         and case.identity
-    )
+    }
+    # A candidate marked *Candidate was expelled* on the Attendance stage,
+    # with or without a script to cancel: an accepted-as-is decision whose
+    # reason is "expelled".
+    key = session_population.population_key(database, batch_id)
+    with database.session() as session:
+        by_decision = set(
+            session.scalars(
+                select(ReconciliationDecision.target_key).where(
+                    ReconciliationDecision.batch_id == key,
+                    ReconciliationDecision.target_kind == "candidate",
+                    ReconciliationDecision.dismissed.is_(True),
+                    ReconciliationDecision.reason_code == "expelled",
+                )
+            ).all()
+        )
+    return frozenset(by_sheet | {str(item) for item in by_decision if item})
 
 
 def defer_scan(

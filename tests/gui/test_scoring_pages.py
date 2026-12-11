@@ -615,7 +615,30 @@ class TestResultsPage:
         with qtbot.waitSignal(results_page.scored, timeout=15_000):
             results_page.score_batch()
         results_page.search_box.setText("10002")
+        # Searched once typing pauses, from the rows already read.
+        qtbot.waitUntil(
+            lambda: [item.candidate_id for item in results_page.state.results]
+            == ["10002"],
+            timeout=3000,
+        )
+
+    def test_a_search_does_not_reread_the_results(
+        self, qtbot, results_page: ResultsPage, project_session, plan, monkeypatch
+    ):
+        from omr_scanner.services import session_scope
+
+        verified_key_for(project_session.database, plan)
+        with qtbot.waitSignal(results_page.scored, timeout=15_000):
+            results_page.score_batch()
+        reads: list[object] = []
+        original = session_scope.results
+        monkeypatch.setattr(
+            session_scope, "results", lambda *a, **k: reads.append(a) or original(*a, **k)
+        )
+        results_page.search_box.setText("10002")
+        results_page.search_box.returnPressed.emit()
         assert [item.candidate_id for item in results_page.state.results] == ["10002"]
+        assert reads == []
 
 
 class TestStaleIndication:

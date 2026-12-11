@@ -12,6 +12,14 @@ produced them, because that is how the work was sequenced and how
 
 ## [Unreleased]
 
+### Fixed
+
+- **Results and Attendance no longer freeze on a large cohort.** Filling a
+  table of thousands of rows re-measured every column for every cell; columns
+  are now sized once per fill (shared `gui/table_fill.bulk_fill`). Search
+  waits for a pause in typing (Enter searches at once), and on Results it
+  filters the rows already read instead of re-deriving every sheet.
+
 ### Added
 
 - **Candidate room.** The attendance import reads a *Room* column (Room,
@@ -23,6 +31,10 @@ produced them, because that is how the work was sequenced and how
   script found*, unknown-ID or unread-ID row opens its scan with the Student
   ID box below it; when one expected-present candidate is clearly the closest
   ID it is offered in the box. Nothing is stored until Apply (or Enter).
+- **Attendance: "Candidate was expelled"** beside *Accept As-Is*: after a
+  confirmation it cancels every script of the candidate (a sheet rejected for
+  a rescan is taken back first) and records the expulsion - also for a
+  candidate with no script. Results show EXPELLED.
 - **Attendance: Expel Candidate...** cancels the selected script and records
   the expulsion against the row's candidate (asking for the Student ID when it
   was not read); the row then shows *Expelled*. *Reject / Exclude* with the

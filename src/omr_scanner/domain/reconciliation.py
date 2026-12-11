@@ -464,6 +464,7 @@ class ReconciliationReason(StrEnum):
     SCRIPT_MISSING = "script_missing"
     ROSTER_ERROR = "roster_error"
     CONFIRMED_CORRECT = "confirmed_correct"
+    EXPELLED = "expelled"
     OTHER = "other"
 
     @property
@@ -473,6 +474,7 @@ class ReconciliationReason(StrEnum):
             ReconciliationReason.MISREAD_IDENTIFIER: (
                 "Candidate ID was misread on the sheet"
             ),
+            ReconciliationReason.EXPELLED: "Candidate expelled - script cancelled",
             ReconciliationReason.ACCIDENTAL_RESCAN: (
                 "The same sheet was scanned twice"
             ),
