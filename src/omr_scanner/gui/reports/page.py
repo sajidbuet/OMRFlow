@@ -56,6 +56,7 @@ from omr_scanner.gui.reports.layout_dialog import ReportLayoutDialog
 from omr_scanner.gui.reports.template_dialog import TemplateMappingDialog
 from omr_scanner.gui.reports.worker import ReportGenerationWorker, ReportJob, ReportRunResult
 from omr_scanner.gui.ui_scale import scale_layout
+from omr_scanner.gui.widgets.buttons import set_available
 from omr_scanner.services import (
     project_sets,
     reconciliation_store,
@@ -284,6 +285,9 @@ class ReportsPage(WorkflowPage):
 
         self.validate_button = QPushButton(load_icon("list-checks"), "Validate")
         self.validate_button.setObjectName("validateTemplateButton")
+        self.validate_button.setToolTip(
+            "List everything that would stop the selected set's report from being exported."
+        )
         self.validate_button.clicked.connect(self.validate_selected)
         layout.addWidget(self.validate_button)
 
@@ -1595,12 +1599,37 @@ class ReportsPage(WorkflowPage):
             has_roster if row is None or not (row.is_defined or rosterless) else True
         )
         selected = row is not None
-        self.select_template_button.setEnabled(base and selected and not rosterless)
-        self.validate_button.setEnabled(ready and selected and not rosterless)
-        self.layout_button.setEnabled(database is not None)
-        self.preview_button.setEnabled(ready and selected)
-        self.generate_xlsx_button.setEnabled(ready and selected)
-        self.generate_pdf_button.setEnabled(ready and selected and not rosterless)
+        if database is None:
+            why = "Open a project first."
+        elif self.state.batch_id is None:
+            why = "Process scans on the Scan stage first."
+        elif self.state.template is None:
+            why = "Load the sheet template first."
+        elif not selected:
+            why = "Select a set in the list first."
+        elif not ready:
+            why = "Choose the attendance file on the Attendance stage first."
+        else:
+            why = ""
+        no_list = "Not used for a candidate list without an attendance file."
+        set_available(
+            self.select_template_button,
+            base and selected and not rosterless,
+            no_list if base and selected else why,
+        )
+        set_available(
+            self.validate_button,
+            ready and selected and not rosterless,
+            no_list if ready and selected else why,
+        )
+        set_available(self.layout_button, database is not None, "Open a project first.")
+        set_available(self.preview_button, ready and selected, why)
+        set_available(self.generate_xlsx_button, ready and selected, why)
+        set_available(
+            self.generate_pdf_button,
+            ready and selected and not rosterless,
+            no_list if ready and selected else why,
+        )
         self.generate_all_button.setEnabled(
             base and bool(self.state.sets)
             and (

@@ -93,6 +93,7 @@ from omr_scanner.gui.ui_scale import (
     scale_widget,
     set_scaled_stylesheet,
 )
+from omr_scanner.gui.widgets.buttons import set_available
 from omr_scanner.services import (
     BatchIdentity,
     BatchOptions,
@@ -844,6 +845,7 @@ class ScanPage(WorkflowPage):
         filter_layout.addWidget(QLabel("Show:"))
         self.status_filter_combo = QComboBox()
         self.status_filter_combo.setObjectName("scanStatusFilterCombo")
+        self.status_filter_combo.setAccessibleName("Show scans with status")
         self.status_filter_combo.addItems(
             [
                 FILTER_ALL,
@@ -3653,9 +3655,32 @@ class ScanPage(WorkflowPage):
         idle = not running and not collecting
         self.add_scans_button.setEnabled(has_template and idle)
         self.add_folder_button.setEnabled(has_template and idle)
-        self.clear_scans_button.setEnabled(has_scans and idle)
-        self.process_all_button.setEnabled(has_template and has_scans and idle)
-        self.process_selected_button.setEnabled(has_template and has_scans and idle)
+        busy_reason = "Wait for the current run to finish."
+        self.preview.set_placeholder(
+            "Load a template first."
+            if not has_template
+            else "Add scans with Add Scan(s)... or Add Folder... to see them here."
+            if not has_scans
+            else "Select a scan in the list to see it here."
+        )
+        no_template = "Load a template first (Template stage, or Load Template... here)."
+        no_scans = "Add scans or a folder first."
+        set_available(
+            self.clear_scans_button,
+            has_scans and idle,
+            no_scans if not has_scans else busy_reason,
+        )
+        process_reason = (
+            no_template if not has_template else no_scans if not has_scans else busy_reason
+        )
+        set_available(
+            self.process_all_button, has_template and has_scans and idle, process_reason
+        )
+        set_available(
+            self.process_selected_button,
+            has_template and has_scans and idle,
+            process_reason,
+        )
         self.reprocess_button.setEnabled(has_template and has_results and not running)
         # Resume and retry act on the *stored* batch, so they need a project
         # and something actually left to do - not merely a non-empty list.
@@ -3669,11 +3694,19 @@ class ScanPage(WorkflowPage):
         # Enabled only while a run is going *and* has not already been asked to
         # stop: a second cancel has nothing left to do.
         cancelling = self._last_snapshot.state is BatchState.CANCELLING
-        self.cancel_button.setEnabled(running and not cancelling)
+        set_available(
+            self.cancel_button,
+            running and not cancelling,
+            "Already stopping." if cancelling else "Nothing is being processed.",
+        )
         self.load_template_button.setEnabled(not running)
         self.rename_checkbox.setEnabled(not running)
         self.output_folder_button.setEnabled(not running)
-        self.export_csv_button.setEnabled(has_results and not running)
+        set_available(
+            self.export_csv_button,
+            has_results and not running,
+            busy_reason if running else "Process at least one scan first.",
+        )
         self.previous_action.setEnabled(has_scans)
         self.next_action.setEnabled(has_scans)
         # One coordinator per project: while this window's continuous engine

@@ -244,6 +244,7 @@ class ScriptInspector(QWidget):
         reason_row.addWidget(QLabel("Reason"))
         self.reason_combo = QComboBox()
         self.reason_combo.setObjectName("inspectorReasonCombo")
+        self.reason_combo.setAccessibleName("Reason for the correction")
         for code in ReasonCode:
             if code is ReasonCode.MACHINE_CONFIRMED:
                 continue  # A correction is never "the machine was right".
@@ -774,14 +775,24 @@ class ScriptInspector(QWidget):
             shape = self.field_shape_for(kind)
             editable = shape is not None and self._database is not None
             edit.setEnabled(editable)
-            plan, _problem = self.plan(kind) if editable else (None, "")
+            plan, problem = self.plan(kind) if editable else (None, "")
             apply.setEnabled(editable and named and plan is not None and not plan.is_empty)
-            apply.setToolTip(
-                ""
-                if named
-                else "Add a reviewer name in File > Settings - a correction is "
-                "recorded against the person who made it."
-            )
+            if not named:
+                tip = (
+                    "Add a reviewer name in File > Settings - a correction is "
+                    "recorded against the person who made it."
+                )
+            elif not editable:
+                tip = "Unavailable: select a script whose sheet has this field."
+            elif plan is None:
+                tip = f"Unavailable: {problem}" if problem else (
+                    "Unavailable: type a valid value first."
+                )
+            elif plan.is_empty:
+                tip = "Unavailable: type the corrected value first."
+            else:
+                tip = "Record the typed value (Enter)."
+            apply.setToolTip(tip)
         self.undo_button.setEnabled(self._last_edit is not None and named)
         self.reason_combo.setEnabled(self._scan_id is not None)
         self.note_edit.setEnabled(self._scan_id is not None)

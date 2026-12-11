@@ -178,6 +178,11 @@ class Color:
     :data:`PRIMARY` so that "delete" and "proceed" are not the same colour."""
 
 
+MIN_TARGET_SIZE: Final = 24
+"""The smallest height a clickable control is given, in logical pixels - the
+WCAG 2.2 success criterion 2.5.8 minimum target size."""
+
+
 class Spacing:
     """The spacing scale, in logical (DPI-independent) pixels.
 

@@ -286,3 +286,18 @@ class TestTheLargerWindow:
         qtbot.waitExposed(window)
         qtbot.mouseDClick(window.viewer.view.viewport(), Qt.MouseButton.LeftButton)
         assert not window.isVisible()
+
+
+class TestEmptyResults:
+    def test_a_search_that_matches_nobody_says_so(self, qtbot, scored: ResultsPage):
+        scored.search_box.setText("99999")
+        scored.search_box.returnPressed.emit()
+        overlay = scored.table_empty_state
+        qtbot.waitUntil(lambda: "99999" in overlay.text(), timeout=2000)
+        overlay.linkActivated.emit("clear-search")
+        assert scored.search_box.text() == ""
+        assert len(scored.state.results) == 3
+
+    def test_before_scoring_it_says_what_to_press(self, results_page: ResultsPage):
+        results_page.refresh_table()
+        assert "Calculate Results" in results_page._empty_table_message()

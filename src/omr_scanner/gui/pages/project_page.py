@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
 from omr_scanner.gui.icons import load_icon
 from omr_scanner.gui.pages.base_page import WorkflowPage
 from omr_scanner.gui.pages.catalog import WorkflowPageSpec
-from omr_scanner.gui.theme import Dashboard, IconSize, Spacing, UiScale
+from omr_scanner.gui.theme import MIN_TARGET_SIZE, Dashboard, IconSize, Spacing, UiScale
 from omr_scanner.gui.ui_scale import current_scale, scale_layout, scale_widget
 from omr_scanner.gui.widgets.buttons import primary_button, secondary_button
 from omr_scanner.gui.widgets.card import ActionRow, Card, EmptyState
@@ -265,6 +265,7 @@ class ProjectPage(WorkflowPage):
 
     def _build_recent_card(self, parent: QWidget) -> Card:
         self.view_all_button = secondary_button("View All", "viewAllRecentButton")
+        scale_widget(self.view_all_button, minimum_height=MIN_TARGET_SIZE)
         self.view_all_button.setIcon(load_icon("chevron-right"))
         scale_widget(self.view_all_button, icon_size=IconSize.SM)
         self.view_all_button.setToolTip("Show every remembered project")

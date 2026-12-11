@@ -3702,3 +3702,21 @@ class TestResolveNavigation:
         assert "continued from the top" in busy_page.navigation_note.text()
 
 
+
+
+class TestEmptyQueueSaysWhy:
+    def test_a_search_that_matches_nothing(self, qtbot, page: ResolvePage):
+        page.search_box.setText("no-such-sheet")
+        page.refresh_queue()
+        overlay = page.queue_empty_state
+        qtbot.waitUntil(lambda: "no-such-sheet" in overlay.text(), timeout=2000)
+        assert overlay.isVisibleTo(page)
+        overlay.linkActivated.emit("clear-search")
+        assert page.search_box.text() == ""
+        qtbot.waitUntil(lambda: not overlay.isVisibleTo(page), timeout=2000)
+
+    def test_nothing_left_to_resolve_offers_the_full_list(self, qtbot, page: ResolvePage):
+        page._batch_unresolved = 0
+        assert "Nothing to resolve" in page._empty_queue_message()
+        page.queue_empty_state.linkActivated.emit("show-all")
+        assert page.state_filter.currentText() == FILTER_ALL

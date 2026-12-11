@@ -42,6 +42,7 @@ from omr_scanner.gui.theme.stylesheet import (
     application_stylesheet,
 )
 from omr_scanner.gui.theme.tokens import (
+    MIN_TARGET_SIZE,
     Card,
     ChartColor,
     Chrome,
@@ -65,6 +66,7 @@ __all__ = [
     "CANDIDATE_CHOSEN",
     "CANDIDATE_MACHINE",
     "CANDIDATE_STATE_PROPERTY",
+    "MIN_TARGET_SIZE",
     "RESOLVE_STAGE_STYLESHEET",
     "SCALED_STYLESHEETS",
     "TEMPLATE_DESIGNER_STYLESHEET",

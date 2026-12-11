@@ -983,7 +983,7 @@ class TestCandidateWasExpelledButton:
     def test_cancel_changes_nothing(self, page: AttendancePage, monkeypatch):
         from omr_scanner.services import scan_lifecycle
 
-        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *a: False)
+        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *_a: False)
         select(page, "170504")
         assert page.mark_candidate_expelled() is False
         assert not scan_lifecycle.expelled_candidates(page.database, page.state.batch_id)
@@ -1002,7 +1002,7 @@ class TestCandidateWasExpelledButton:
             reason=RejectionReason.POOR_QUALITY,
         )
         page.refresh_table()
-        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *a: True)
+        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *_a: True)
         page.status_filter.setCurrentIndex(0)
         select(page, "170504")
         assert page.mark_candidate_expelled() is True
@@ -1016,7 +1016,7 @@ class TestCandidateWasExpelledButton:
     ):
         from omr_scanner.services import scan_lifecycle
 
-        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *a: True)
+        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *_a: True)
         page.status_filter.setCurrentIndex(0)
         missing = next(
             e.candidate_id for e in page.state.entries

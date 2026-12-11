@@ -61,7 +61,10 @@ class TestFiniteModeIsUnchanged:
         assert not page.session_mode.running
         # The Session menu offers the way in, without requiring it.
         assert page.configure_sources_action.isEnabled()
-        assert page.process_all_button.toolTip() == page._finite_tooltips["processAllButton"]
+        # The finite tooltip, plus why it is unavailable while the list is empty.
+        assert page.process_all_button.toolTip().startswith(
+            page._finite_tooltips["processAllButton"]
+        )
 
     def test_an_implicit_finite_session_still_shows_no_session_mode(self, qtbot, project_session):
         scan_sessions.create_scan_session(project_session.database, name="Implicit")

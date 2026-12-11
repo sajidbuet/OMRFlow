@@ -125,14 +125,21 @@ from omr_scanner.gui.icons import load_icon
 from omr_scanner.gui.pages.base_page import WorkflowPage
 from omr_scanner.gui.review.inspector import ScriptInspector
 from omr_scanner.gui.theme import (
+    MIN_TARGET_SIZE,
     VARIANT_PRIMARY,
     VARIANT_PROPERTY,
     Color,
     Spacing,
     UiScale,
 )
-from omr_scanner.gui.ui_scale import current_scale, scale_layout, set_scaled_stylesheet
+from omr_scanner.gui.ui_scale import (
+    current_scale,
+    scale_layout,
+    scale_widget,
+    set_scaled_stylesheet,
+)
 from omr_scanner.gui.widgets import CollapsibleSection
+from omr_scanner.gui.widgets.empty_state import EmptyStateOverlay
 from omr_scanner.services import (
     load_template,
     reconciliation_store,
@@ -729,6 +736,7 @@ class AttendancePage(WorkflowPage):
             chip.setProperty("chipKey", key)
             chip.setCheckable(True)
             chip.setToolTip(tooltip + " Click to show only these.")
+            scale_widget(chip, minimum_height=MIN_TARGET_SIZE)
             chip.clicked.connect(lambda _checked=False, k=key: self.filter_by_chip(k))
             layout.addWidget(chip)
             self._chips[key] = chip
@@ -751,6 +759,7 @@ class AttendancePage(WorkflowPage):
         scale_layout(filters, spacing=Spacing.SM)
         self.status_filter = QComboBox()
         self.status_filter.setObjectName("reconciliationStatusFilter")
+        self.status_filter.setAccessibleName("Show candidates")
         for label, _ in _STATUS_FILTERS:
             self.status_filter.addItem(label)
         self.status_filter.setCurrentIndex(1)  # Exceptions first: that is the work.
@@ -759,6 +768,7 @@ class AttendancePage(WorkflowPage):
 
         self.resolution_filter = QComboBox()
         self.resolution_filter.setObjectName("reconciliationResolutionFilter")
+        self.resolution_filter.setAccessibleName("Review state filter")
         for label, _ in _RESOLUTION_FILTERS:
             self.resolution_filter.addItem(label)
         self.resolution_filter.currentIndexChanged.connect(self._on_filter_changed)
@@ -807,6 +817,9 @@ class AttendancePage(WorkflowPage):
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         self.table.doubleClicked.connect(lambda _index: self.inspect_primary())
         layout.addWidget(self.table, stretch=1)
+        self.table_empty_state = EmptyStateOverlay(
+            self.table, self._empty_table_message, self._on_empty_state_link
+        )
 
         footer = QHBoxLayout()
         scale_layout(footer, spacing=Spacing.SM)
@@ -837,6 +850,13 @@ class AttendancePage(WorkflowPage):
         )
         self.export_view_button.clicked.connect(self.prompt_export_view)
         footer.addWidget(self.export_view_button)
+        for button in (
+            self.previous_unresolved_button,
+            self.next_unresolved_button,
+            self.export_view_button,
+        ):
+            # 24 px: the smallest comfortable pointer target (WCAG 2.2 2.5.8).
+            scale_widget(button, minimum_height=MIN_TARGET_SIZE)
         layout.addLayout(footer)
         self.navigation_note = QLabel("")
         self.navigation_note.setObjectName("reconciliationNavigationNote")
@@ -1130,6 +1150,7 @@ class AttendancePage(WorkflowPage):
         reason_row.addWidget(QLabel("Reason"))
         self.reason_combo = QComboBox()
         self.reason_combo.setObjectName("reconciliationReasonCombo")
+        self.reason_combo.setAccessibleName("Reason for the decision")
         for reason in ReconciliationReason:
             self.reason_combo.addItem(reason.label, reason.value)
         reason_row.addWidget(self.reason_combo, stretch=1)
@@ -2149,6 +2170,44 @@ class AttendancePage(WorkflowPage):
     # ------------------------------------------------------------------
     # The table
     # ------------------------------------------------------------------
+    def _empty_table_message(self) -> str:
+        """Why the candidate table is empty, and the obvious next step."""
+        if self.database is None:
+            return "Open a project to see its candidates."
+        if self.state.roster is None:
+            return (
+                "No candidate list yet. Choose it with <b>Choose / Replace "
+                "Attendance File...</b> above."
+            )
+        searched = self.search_box.text().strip()
+        if searched:
+            return (
+                f"No candidate matches \u201c{html.escape(searched)}\u201d in this view. "
+                "<a href='clear-search'>Clear the search</a>"
+            )
+        view = self.status_filter.currentText()
+        narrowed = self.resolution_filter.currentIndex() > 0
+        if view == EXCEPTIONS_ONLY and not narrowed:
+            return (
+                "<b>No exceptions.</b><br>Every candidate is accounted for. "
+                "<a href='show-all'>Show all candidates</a>"
+            )
+        return (
+            f"Nothing in <b>{html.escape(view)}</b>"
+            + (f" that is <b>{html.escape(self.resolution_filter.currentText())}</b>"
+               if narrowed else "")
+            + ". <a href='show-all'>Show all candidates</a>"
+        )
+
+    def _on_empty_state_link(self, href: str) -> None:
+        """Do what an empty-table link offers."""
+        if href == "clear-search":
+            self.search_box.clear()
+            self.refresh_table()
+        elif href == "show-all":
+            self.resolution_filter.setCurrentIndex(0)
+            self.status_filter.setCurrentIndex(0)
+
     def refresh_table(
         self,
         *_args: object,

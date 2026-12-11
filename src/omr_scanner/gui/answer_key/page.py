@@ -76,6 +76,7 @@ from omr_scanner.gui.icons import load_icon
 from omr_scanner.gui.pages.base_page import WorkflowPage
 from omr_scanner.gui.session_context import read_session, session_context_html
 from omr_scanner.gui.theme import (
+    MIN_TARGET_SIZE,
     VARIANT_PRIMARY,
     VARIANT_PROPERTY,
     Color,
@@ -780,6 +781,7 @@ class AnswerKeyPage(WorkflowPage):
             tile.setObjectName("answerKeySetTile")
             tile.setCheckable(True)
             tile.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            scale_widget(tile, minimum_height=MIN_TARGET_SIZE)
             tile.clicked.connect(lambda _checked=False, c=code: self.select_set(c))
             self.tile_group.addButton(tile)
             self.tile_layout.insertWidget(index, tile)

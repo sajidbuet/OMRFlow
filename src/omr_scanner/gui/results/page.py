@@ -84,6 +84,7 @@ from omr_scanner.gui.results.worker import ScoringResult, ScoringWorker
 from omr_scanner.gui.table_fill import bulk_fill
 from omr_scanner.gui.theme import Spacing
 from omr_scanner.gui.ui_scale import scale_layout
+from omr_scanner.gui.widgets.empty_state import EmptyStateOverlay
 from omr_scanner.services import (
     batch_store,
     marked_sheet,
@@ -332,6 +333,7 @@ class ResultsPage(WorkflowPage):
         filters = QHBoxLayout()
         self.filter_combo = QComboBox()
         self.filter_combo.setObjectName("resultsFilterCombo")
+        self.filter_combo.setAccessibleName("Show results")
         for label, _, _ in _FILTERS:
             self.filter_combo.addItem(label)
         self.filter_combo.currentIndexChanged.connect(self.refresh_view)
@@ -366,6 +368,9 @@ class ResultsPage(WorkflowPage):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         layout.addWidget(self.table, stretch=1)
+        self.table_empty_state = EmptyStateOverlay(
+            self.table, self._empty_table_message, self._on_empty_state_link
+        )
 
         footer = QHBoxLayout()
         self.count_label = QLabel("")
@@ -1126,7 +1131,37 @@ class ResultsPage(WorkflowPage):
                 self.table.setItem(row, column, cell)
         self.table.blockSignals(False)
 
+    def _empty_table_message(self) -> str:
+        """Why the results table is empty, and the obvious next step."""
+        state = getattr(self, "state", None)
+        if state is None or self.database is None:
+            return "Open a project to see its results."
+        if not state.every_result:
+            return (
+                "<b>No results yet.</b><br>Verify the answer keys, then press "
+                "<b>Calculate Results</b>."
+            )
+        searched = self.search_box.text().strip()
+        if searched:
+            return (
+                f"No candidate matches \u201c{html.escape(searched)}\u201d. "
+                "<a href='clear-search'>Clear the search</a>"
+            )
+        return (
+            f"No result is <b>{html.escape(self.filter_combo.currentText())}</b>. "
+            "<a href='show-all'>Show everything</a>"
+        )
+
+    def _on_empty_state_link(self, href: str) -> None:
+        """Do what an empty-table link offers."""
+        if href == "clear-search":
+            self.search_box.clear()
+            self.refresh_view()
+        elif href == "show-all":
+            self.filter_combo.setCurrentIndex(0)
+
     def _after_fill(self, outstanding: int) -> None:
+        self.table_empty_state.refresh()
         self.count_label.setText(
             f"{len(self.state.results)} row(s) shown"
             + (f" · {outstanding} needing attention" if outstanding else "")

@@ -19,7 +19,7 @@ Why the property has to be repolished:
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QAbstractButton, QPushButton
 
 from omr_scanner.gui.theme import VARIANT_DESTRUCTIVE, VARIANT_PRIMARY, VARIANT_PROPERTY
 
@@ -73,9 +73,40 @@ def destructive_button(text: str, object_name: str = "") -> QPushButton:
     return button
 
 
+BASE_TOOLTIP_PROPERTY = "baseToolTip"
+UNAVAILABLE_PREFIX = "Unavailable: "
+
+
+def set_available(button: QAbstractButton, available: bool, why_not: str = "") -> None:
+    """Enable ``button``, or disable it and say why in its tooltip.
+
+    A greyed-out button with no explanation leaves the operator guessing. The
+    button's own tooltip is remembered the first time and kept; while it is
+    unavailable the reason is added under it.
+
+    Args:
+        button: The button.
+        available: Whether it can be used now.
+        why_not: One sentence: what is missing ("Add scans first.").
+    """
+    base = button.property(BASE_TOOLTIP_PROPERTY)
+    if base is None:
+        base = button.toolTip()
+        button.setProperty(BASE_TOOLTIP_PROPERTY, base)
+    button.setEnabled(available)
+    if available or not why_not:
+        button.setToolTip(base)
+        return
+    reason = f"{UNAVAILABLE_PREFIX}{why_not}"
+    button.setToolTip(f"{base}\n\n{reason}" if base else reason)
+
+
 __all__ = [
+    "BASE_TOOLTIP_PROPERTY",
+    "UNAVAILABLE_PREFIX",
     "destructive_button",
     "primary_button",
     "secondary_button",
+    "set_available",
     "set_button_variant",
 ]

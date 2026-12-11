@@ -80,9 +80,10 @@ from omr_scanner.gui.error_reporting import report_error
 from omr_scanner.gui.icons import load_icon
 from omr_scanner.gui.pages.base_page import WorkflowPage
 from omr_scanner.gui.scan.preview import ScanPreviewView
-from omr_scanner.gui.theme import Spacing
+from omr_scanner.gui.theme import MIN_TARGET_SIZE, Spacing
 from omr_scanner.gui.ui_scale import scale_layout, scale_widget, set_floor, set_scaled_stylesheet
 from omr_scanner.gui.widgets import CollapsibleSection, StatusChipStrip
+from omr_scanner.gui.widgets.buttons import set_available
 from omr_scanner.services import (
     CalibrationStatus,
     ProjectSession,
@@ -721,6 +722,7 @@ class CalibrationPage(WorkflowPage):
 
         self.view_mode_combo = QComboBox()
         self.view_mode_combo.setObjectName("calibrationViewModeCombo")
+        self.view_mode_combo.setAccessibleName("Preview view mode")
         self.view_mode_combo.addItems([VIEW_MODE_REGISTERED, VIEW_MODE_ORIGINAL])
         self.view_mode_combo.setToolTip(
             "Registered page: the rectified sheet, in the coordinates recognition "
@@ -881,6 +883,7 @@ class CalibrationPage(WorkflowPage):
 
         self.advanced_toggle = QPushButton("Show Advanced Diagnostics")
         self.advanced_toggle.setObjectName("advancedDiagnosticsButton")
+        scale_widget(self.advanced_toggle, minimum_height=MIN_TARGET_SIZE)
         self.advanced_toggle.setCheckable(True)
         self.advanced_toggle.toggled.connect(self._on_advanced_toggled)
         layout.addWidget(self.advanced_toggle)
@@ -1641,18 +1644,58 @@ class CalibrationPage(WorkflowPage):
         running = self._worker is not None and self._worker.isRunning()
         has_selection = 0 <= self.test_scan_list.currentRow() < len(self.state.entries)
 
-        self.add_scan_button.setEnabled(has_template and not running)
-        self.add_folder_button.setEnabled(has_template and not running)
-        self.remove_scan_button.setEnabled(has_selection and not running)
-        self.clear_scans_button.setEnabled(has_scans and not running)
-        self.run_button.setEnabled(has_template and has_selection and not running)
-        self.run_all_button.setEnabled(has_template and has_scans and not running)
-        self.stop_button.setEnabled(running and not self._worker_cancelled())
+        busy = "Wait for the test run to finish."
+        self.preview.set_placeholder(
+            "Open a template on the Template stage first."
+            if not has_template
+            else "Add a test scan with Add Scan(s)..., then Run Test to see how "
+            "each bubble is read."
+            if not has_scans
+            else "Select a test scan in the list to see it here."
+        )
+        no_template = "Open a template on the Template stage first."
+        no_scans = "Add a test scan first."
+        no_selection = "Select a test scan in the list first."
+        set_available(
+            self.add_scan_button, has_template and not running,
+            busy if running else no_template,
+        )
+        set_available(
+            self.add_folder_button, has_template and not running,
+            busy if running else no_template,
+        )
+        set_available(
+            self.remove_scan_button, has_selection and not running,
+            busy if running else no_selection,
+        )
+        set_available(
+            self.clear_scans_button, has_scans and not running,
+            busy if running else no_scans,
+        )
+        set_available(
+            self.run_button, has_template and has_selection and not running,
+            busy if running else no_template if not has_template else no_selection,
+        )
+        set_available(
+            self.run_all_button, has_template and has_scans and not running,
+            busy if running else no_template if not has_template else no_scans,
+        )
+        set_available(
+            self.stop_button, running and not self._worker_cancelled(),
+            "Already stopping." if running else "No test is running.",
+        )
         self.previous_action.setEnabled(has_scans)
         self.next_action.setEnabled(has_scans)
         any_report = any(entry.report is not None for entry in self.state.entries)
-        self.save_button.setEnabled(has_template and any_report and not running)
-        self.export_report_button.setEnabled(any_report and not running)
+        no_report = "Run a test on at least one scan first."
+        set_available(
+            self.save_button, has_template and any_report and not running,
+            busy if running else no_template if not has_template else no_report,
+        )
+        set_available(
+            self.export_report_button, any_report and not running,
+            busy if running else no_report,
+        )
         for control in (
             self.fill_slider, self.fill_spin, self.blank_slider, self.blank_spin,
             self.margin_slider, self.margin_spin, self.confidence_slider, self.confidence_spin,

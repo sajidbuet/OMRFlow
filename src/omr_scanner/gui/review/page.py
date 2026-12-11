@@ -157,12 +157,14 @@ from omr_scanner.gui.theme import (
     CANDIDATE_CHOSEN,
     CANDIDATE_MACHINE,
     CANDIDATE_STATE_PROPERTY,
+    MIN_TARGET_SIZE,
     VARIANT_PRIMARY,
     VARIANT_PROPERTY,
     Color,
     Spacing,
 )
 from omr_scanner.gui.ui_scale import scale_layout, scale_widget, set_floor, set_scaled_stylesheet
+from omr_scanner.gui.widgets.empty_state import EmptyStateOverlay
 from omr_scanner.services import (
     BatchSummary,
     ConflictFilter,
@@ -633,6 +635,7 @@ class ResolvePage(WorkflowPage):
         filter_layout.addWidget(QLabel("Status"))
         self.state_filter = QComboBox()
         self.state_filter.setObjectName("conflictStateFilter")
+        self.state_filter.setAccessibleName("Status filter")
         self.state_filter.addItems(
             [
                 FILTER_OPEN,
@@ -656,6 +659,7 @@ class ResolvePage(WorkflowPage):
         filter_layout.addWidget(QLabel("Type"))
         self.type_filter = QComboBox()
         self.type_filter.setObjectName("conflictTypeFilter")
+        self.type_filter.setAccessibleName("Conflict type filter")
         self.type_filter.addItem(ALL_TYPES, userData="")
         # Only the types this stage can actually hold. Offering "Multiple
         # answers marked" in a queue that never contains one would advertise a
@@ -675,6 +679,7 @@ class ResolvePage(WorkflowPage):
         batch_row.addWidget(QLabel("Batch"))
         self.batch_filter = QComboBox()
         self.batch_filter.setObjectName("conflictBatchFilter")
+        self.batch_filter.setAccessibleName("Batch filter")
         self.batch_filter.addItem(ALL_BATCHES, userData="")
         self.batch_filter.setToolTip(
             "Diagnostic view: show only sheets read in one batch of the scan session"
@@ -701,6 +706,7 @@ class ResolvePage(WorkflowPage):
         # threshold are listed on request, never queued unless ticked.
         self.borderline_button = QPushButton("Borderline...")
         self.borderline_button.setObjectName("borderlineButton")
+        scale_widget(self.borderline_button, minimum_height=MIN_TARGET_SIZE)
         self.borderline_button.setToolTip(
             "List answers, Student ID and set-code positions read close to a threshold, "
             "and sheets whose printing was nearly far enough off its markers to be "
@@ -727,6 +733,7 @@ class ResolvePage(WorkflowPage):
         # by Student ID is for working through a pile of paper in roll order.
         self.order_combo = QComboBox()
         self.order_combo.setObjectName("conflictOrderCombo")
+        self.order_combo.setAccessibleName("Sort order")
         self.order_combo.addItem(ORDER_WORST_FIRST, userData=ConflictOrder.WORST_SHEET_FIRST.value)
         self.order_combo.addItem(ORDER_STUDENT_ID, userData=ConflictOrder.STUDENT_ID.value)
         self.order_combo.setToolTip(
@@ -785,6 +792,9 @@ class ResolvePage(WorkflowPage):
         self.queue_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.queue_table.customContextMenuRequested.connect(self._on_queue_context_menu)
         layout.addWidget(self.queue_table, stretch=1)
+        self.queue_empty_state = EmptyStateOverlay(
+            self.queue_table, self._empty_queue_message, self._on_empty_state_link
+        )
 
         # Two lines, not six. The counters an operator watches go on the first;
         # the per-type breakdown, which is a report rather than a control, goes
@@ -1465,6 +1475,7 @@ class ResolvePage(WorkflowPage):
         layout.addWidget(QLabel("Reason"))
         self.reason_combo = QComboBox()
         self.reason_combo.setObjectName("correctionReasonCombo")
+        self.reason_combo.setAccessibleName("Reason for the correction")
         for code in ReasonCode:
             if code is ReasonCode.MACHINE_CONFIRMED:
                 continue  # Recorded automatically when accepting; never chosen.
@@ -4335,6 +4346,47 @@ class ResolvePage(WorkflowPage):
     # ------------------------------------------------------------------
     # Enablement
     # ------------------------------------------------------------------
+    def _empty_queue_message(self) -> str:
+        """Why the queue is empty, and the obvious next step."""
+        if self.database is None:
+            return "Open a project to review its sheets."
+        if self.state.batch_id is None and not self.state.scan_session_id:
+            return "No scan session yet. Process scans on the Scan stage first."
+        view = self.state_filter.currentText()
+        searched = self.search_box.text().strip()
+        if searched:
+            return (
+                f"Nothing in <b>{html.escape(view)}</b> matches "
+                f"\u201c{html.escape(searched)}\u201d. "
+                "<a href='clear-search'>Clear the search</a>"
+            )
+        narrowed = bool(self.type_filter.currentData()) or bool(
+            self.batch_filter.currentData()
+        )
+        if view == FILTER_OPEN and not narrowed and not getattr(self, "_batch_unresolved", 0):
+            return (
+                "<b>Nothing to resolve.</b><br>Every conflict in this session has "
+                "been decided. <a href='show-all'>Show all conflicts</a>"
+            )
+        if narrowed:
+            return (
+                f"Nothing in <b>{html.escape(view)}</b> for these filters. "
+                "<a href='clear-filters'>Clear the Type and Batch filters</a>"
+            )
+        return f"Nothing in <b>{html.escape(view)}</b>."
+
+    def _on_empty_state_link(self, href: str) -> None:
+        """Do what an empty-queue link offers."""
+        if href == "show-all":
+            self.state_filter.setCurrentText(FILTER_ALL)
+        elif href == "clear-search":
+            self.search_box.clear()
+            self.refresh_queue()
+        elif href == "clear-filters":
+            self.type_filter.setCurrentIndex(0)
+            self.batch_filter.setCurrentIndex(0)
+            self.refresh_queue()
+
     def _refresh_controls(self, *, undo: bool = True) -> None:
         """Enable exactly the controls that can do something right now.
 
@@ -4342,6 +4394,8 @@ class ResolvePage(WorkflowPage):
         controls are left as they are - arrivals change nothing the operator
         could take back, and their session-wide lookups are the expensive part.
         """
+        if hasattr(self, "queue_empty_state"):
+            self.queue_empty_state.refresh()
         conflict = self.current_conflict()
         has_conflict = conflict is not None
         named = bool(self.state.reviewer)
@@ -4451,7 +4505,9 @@ class ResolvePage(WorkflowPage):
             self.confirm_button.setVisible(True)
             self.confirm_button.setEnabled(False)
             self.confirm_button.setText("Confirm resolution")
-            self.confirm_button.setToolTip("")
+            self.confirm_button.setToolTip(
+                "Unavailable: select a conflict in the list first."
+            )
             return
 
         picked = self.pending
