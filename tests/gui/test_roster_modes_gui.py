@@ -70,6 +70,24 @@ def test_ignored_list_gives_one_row_that_generates_every_sheet(
         workbook.close()
 
 
+def test_ignored_list_generates_without_any_unscoped_roster(
+    qtbot, project_session: ProjectSession, reports_page: ReportsPage
+) -> None:
+    """A project whose lists are all per set has no unscoped roster: still generates."""
+    roster_mode.set_roster_mode(
+        project_session.database, roster_mode.RosterMode.NONE, set_by=OPERATOR
+    )
+    reports_page.state.roster_id = None
+    reports_page.refresh_table()
+    reports_page.set_table.selectRow(0)
+    assert reports_page.generate_xlsx_button.isEnabled()
+    assert reports_page.generate_all_button.isEnabled()
+
+    with qtbot.waitSignal(reports_page.reports_generated, timeout=15_000):
+        assert reports_page.generate_selected_xlsx()
+    assert list(reports_page._output_dir().glob("*.xlsx"))
+
+
 def test_results_stage_points_to_reports_when_the_list_is_ignored(
     qtbot, project_session: ProjectSession, template, prepared
 ) -> None:

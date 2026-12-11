@@ -1167,7 +1167,12 @@ class ReportsPage(WorkflowPage):
             or self.state.batch_id is None
             or self.state.template is None
             or not rows
-            or (self.state.roster_id is None and any(not row.set_id for row in rows))
+            # Only a legacy row needs the unscoped roster: a defined set has
+            # its own, and the rosterless row (candidate list ignored) none.
+            or (
+                self.state.roster_id is None
+                and any(not row.set_id and not row.rosterless for row in rows)
+            )
         ):
             return None
         closed = self._ensure_closed_for_final(rows)
