@@ -1027,3 +1027,28 @@ class TestCandidateWasExpelledButton:
         assert missing in scan_lifecycle.expelled_candidates(
             page.database, page.state.batch_id
         )
+
+    def test_several_changes_refresh_once(self, page: AttendancePage, monkeypatch):
+        from omr_scanner.domain.scan_lifecycle import RejectionReason
+        from omr_scanner.services import reconciliation_store, scan_lifecycle
+
+        calls: list[object] = []
+        original = reconciliation_store.reconcile_batch
+        monkeypatch.setattr(
+            reconciliation_store,
+            "reconcile_batch",
+            lambda *a, **k: calls.append(a) or original(*a, **k),
+        )
+        scans = [
+            view.script.scan_id
+            for entry in page.state.all_entries or page.state.entries
+            for view in entry.scripts
+        ][:2]
+        with scan_lifecycle.one_refresh():
+            for scan_id in scans:
+                scan_lifecycle.exclude_scan(
+                    page.database, scan_id, reviewer=OPERATOR,
+                    reason=RejectionReason.WRONG_DOCUMENT,
+                )
+            assert calls == []  # held back until the block ends
+        assert len(calls) == 1  # one roster, one refresh

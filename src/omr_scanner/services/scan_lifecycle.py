@@ -65,6 +65,7 @@ import json
 import logging
 import os
 import shutil
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -106,7 +107,7 @@ from omr_scanner.services import review_store, set_identity
 from omr_scanner.services.scan_provenance import hash_file, is_virtual_source
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
 
     from sqlalchemy.orm import Session
 
@@ -2412,6 +2413,44 @@ def _scan_hash(session: Session, scan_id: int) -> str:
 # ----------------------------------------------------------------------
 # Consequences of a transition
 # ----------------------------------------------------------------------
+_DEFERRED: list[tuple[ProjectDatabase, tuple[str, ...], tuple[int, ...] | None]] | None = None
+"""Refreshes held back by :func:`one_refresh`, or ``None`` outside one."""
+
+
+@contextmanager
+def one_refresh() -> Iterator[None]:
+    """Make several lifecycle changes, then re-derive their consequences once.
+
+    Every change normally re-runs duplicate detection and every reconciliation
+    of its session - seconds on a large cohort. An action that makes several
+    changes (expelling a candidate: take a rejection back, cancel each script)
+    wraps them in this and pays for one refresh. Not re-entrant across threads;
+    nested use joins the outer block.
+    """
+    global _DEFERRED
+    if _DEFERRED is not None:
+        yield
+        return
+    _DEFERRED = []
+    try:
+        yield
+    finally:
+        held, _DEFERRED = _DEFERRED, None
+        if held:
+            database = held[0][0]
+            batch_ids = tuple(dict.fromkeys(item for _, ids, _ in held for item in ids))
+            scans: list[int] = []
+            full = False
+            for _, _, changed in held:
+                if changed is None:
+                    full = True
+                else:
+                    scans.extend(changed)
+            _after_change(
+                database, *batch_ids, scans=None if full else tuple(dict.fromkeys(scans))
+            )
+
+
 def _after_change(
     database: ProjectDatabase, *batch_ids: str, scans: Sequence[int] | None = None
 ) -> None:
@@ -2437,6 +2476,9 @@ def _after_change(
     (:func:`~omr_scanner.services.scoring_store.stale_reasons_for`). A cross-
     batch replacement touches two batches, which is why this takes several.
     """
+    if _DEFERRED is not None:
+        _DEFERRED.append((database, tuple(batch_ids), tuple(scans) if scans else None))
+        return
     from omr_scanner.services import reconciliation_store, session_population
 
     # Once per scan session touched (0.1.1 phase 4): duplicates and

@@ -76,6 +76,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -3670,8 +3671,31 @@ class AttendancePage(WorkflowPage):
         ):
             return False
         note = self.reason_text.text().strip()
-        operator = self.state.operator
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
+            self._record_expulsion(entry.candidate_id, roster.roster_id, cancellable, states, note)
+        except OMRScannerError as exc:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, "Expulsion not recorded", exc.user_message or str(exc))
+            self.refresh_table(keep=candidate_id)
+            return False
+        QApplication.restoreOverrideCursor()
+        self._after_expulsion(candidate_id, cancellable)
+        return True
+
+    def _record_expulsion(
+        self,
+        candidate_id: str,
+        roster_id: int,
+        cancellable: list[int],
+        states: dict[int, LifecycleState],
+        note: str,
+    ) -> None:
+        """Cancel the scripts and record the decision; one refresh for all of it."""
+        database = self.database
+        assert database is not None and self.state.batch_id is not None
+        operator = self.state.operator
+        with scan_lifecycle.one_refresh():
             for scan_id in cancellable:
                 if states[scan_id] is LifecycleState.REJECTED_PENDING_RESCAN:
                     # Rejected for a rescan by mistake: take that back first,
@@ -3685,19 +3709,18 @@ class AttendancePage(WorkflowPage):
                     note=note,
                     declared_candidate_id=candidate_id,
                 )
-            reconciliation_store.dismiss_entry(
-                database,
-                roster.roster_id,
-                self.state.batch_id,
-                candidate_id,
-                operator=operator,
-                reason=ReconciliationReason.EXPELLED,
-                reason_text=note or "Candidate expelled - script cancelled",
-            )
-        except OMRScannerError as exc:
-            QMessageBox.warning(self, "Expulsion not recorded", exc.user_message or str(exc))
-            self.refresh_table(keep=candidate_id)
-            return False
+        reconciliation_store.dismiss_entry(
+            database,
+            roster_id,
+            self.state.batch_id,
+            candidate_id,
+            operator=operator,
+            reason=ReconciliationReason.EXPELLED,
+            reason_text=note or "Candidate expelled - script cancelled",
+        )
+
+    def _after_expulsion(self, candidate_id: str, cancellable: list[int]) -> None:
+        """Redraw everything an expulsion changed, and say what was done."""
         _LOGGER.info(
             "Candidate expelled from Attendance: scripts cancelled=%d", len(cancellable)
         )
@@ -3713,7 +3736,6 @@ class AttendancePage(WorkflowPage):
         if cancellable:
             self.lifecycle_changed.emit(cancellable[0])
         self.reconciled.emit()
-        return True
 
     def toggle_dismissed(self) -> bool:
         """Accept this exception as-is, or put it back on the list."""
