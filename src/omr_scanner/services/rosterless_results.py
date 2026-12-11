@@ -130,6 +130,7 @@ class RosterlessResults:
 
     def of_set(self, set_code: str) -> tuple[SheetResult, ...]:
         """The sheets of one set, in Roll No. order (unread Roll Nos. last)."""
+        # set-identity: exact - a reserved sentinel code, never a printed set.
         if set_code == UNKNOWN_SET_CODE:
             chosen = [item for item in self.sheets if not item.set_code]
         else:
@@ -407,9 +408,11 @@ def _write_workbook(
 
     from omr_scanner.reporting.excel import force_recalculation_on_load
 
+    # set-identity: exact - a reserved sentinel code, never a printed set.
     combined = set_code == COMBINED_CODE
     if combined:
         label = "All sets combined"
+    # set-identity: exact - a reserved sentinel code, never a printed set.
     elif set_code == UNKNOWN_SET_CODE:
         label = "Sheets with no set read"
     else:
@@ -507,6 +510,7 @@ def generate(
     for set_code in (COMBINED_CODE,) if combine_sets else marked.set_codes():
         if should_cancel is not None and should_cancel():
             break
+        # set-identity: exact - a reserved sentinel code, never a printed set.
         combined = set_code == COMBINED_CODE
         if from_lists:
             rows: tuple[SheetResult, ...] = tuple(sorted(list_rows, key=_roll_order))

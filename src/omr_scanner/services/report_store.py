@@ -1094,6 +1094,7 @@ def check_readiness(
         has_verified_key=inputs.verified_key is not None,
         unattached_rescans=inputs.unattached_rescans,
         unattached_deferred=inputs.unattached_deferred,
+        # set-identity: exact - a reserved sentinel code, never a printed set.
         all_sets=set_code == COMMON_SET_CODE,
         expelled=inputs.expelled,
     )
@@ -1459,6 +1460,7 @@ def generate_xlsx(
 
     # The combined result of a common candidate list: one workbook, every
     # set's candidates, each marked against their own set's key.
+    # set-identity: exact - a reserved sentinel code, never a printed set.
     combined = set_code == COMMON_SET_CODE
     inputs = gather_set_inputs(database, roster_id, batch_id, template, set_code)
     readiness = evaluate_readiness_report(
