@@ -571,7 +571,7 @@ class AttendancePage(WorkflowPage):
         self._split_timer.setSingleShot(True)
         self._split_timer.setInterval(SPLIT_SETTLE_MS)
         self._split_timer.timeout.connect(self._emit_split_ratio)
-        work.splitterMoved.connect(lambda *_args: self._split_timer.start())
+        work.splitterMoved.connect(self._on_splitter_moved)
 
         # The set section takes exactly the height it needs and no more; every
         # remaining pixel goes to the work area, which is where the work is.
@@ -1183,7 +1183,12 @@ class AttendancePage(WorkflowPage):
         """Enter on the table inspects; a resized work area keeps its divider."""
         if watched is self.work_splitter and event.type() == QEvent.Type.Resize:
             handled = super().eventFilter(watched, event)
-            if isinstance(event, QResizeEvent):
+            # Only a change of *width* re-divides: a height change (the status
+            # line wrapping, say) must not reset a divider just dragged.
+            if (
+                isinstance(event, QResizeEvent)
+                and event.size().width() != event.oldSize().width()
+            ):
                 handle = self.work_splitter.handleWidth()
                 self._apply_split_ratio(max(event.size().width() - handle, 0))
             return handled
@@ -1228,6 +1233,17 @@ class AttendancePage(WorkflowPage):
         ratio = self._split_ratio if self._split_ratio is not None else DEFAULT_SPLIT_RATIO
         right = max(width - int(width * ratio), self.detail_scroll.minimumWidth())
         self.work_splitter.setSizes([max(width - right, 0), right])
+
+    def _on_splitter_moved(self, *_args: object) -> None:
+        """Adopt the dragged position at once; persist it once it settles.
+
+        Adopted immediately so that a resize before the save (which is
+        debounced) re-divides by the operator's ratio, not the old one.
+        """
+        ratio = self.split_ratio()
+        if ratio is not None:
+            self._split_ratio = ratio
+        self._split_timer.start()
 
     def _emit_split_ratio(self) -> None:
         ratio = self.split_ratio()
