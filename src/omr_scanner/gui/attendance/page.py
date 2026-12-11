@@ -136,6 +136,7 @@ from omr_scanner.services import (
     reconciliation_store,
     report_store,
     resolve_active_template,
+    review_store,
     roster_mode,
     scan_lifecycle,
     scan_sessions,
@@ -272,6 +273,9 @@ UNRECOGNISED: tuple[ReconciliationStatus, ...] = (
 ALL_CANDIDATES = "All candidates"
 EXCEPTIONS_ONLY = "Exceptions only"
 REJECTED_SHEETS = "Rejected / excluded sheets"
+CHANGED_BY_OPERATOR = "Changed by operator"
+"""Rows with a script whose Student ID or set an operator corrected, or that
+a reviewer assigned to a candidate."""
 DEFERRED_SHEETS = "Deferred sheets"
 
 _DISPOSITION_VIEWS: dict[str, LifecycleState] = {
@@ -303,6 +307,7 @@ _STATUS_FILTERS: tuple[tuple[str, tuple[ReconciliationStatus, ...]], ...] = (
     ("Script deferred", (ReconciliationStatus.SCRIPT_DEFERRED,)),
     ("Matched", (ReconciliationStatus.MATCHED,)),
     ("Absent, confirmed", (ReconciliationStatus.ABSENT_CONFIRMED,)),
+    (CHANGED_BY_OPERATOR, ()),
     (REJECTED_SHEETS, ()),
     (DEFERRED_SHEETS, ()),
 )
@@ -895,6 +900,7 @@ class AttendancePage(WorkflowPage):
         layout.addWidget(self.inspector_heading)
         self.inspector = ScriptInspector()
         self.inspector.corrected.connect(self._on_script_corrected)
+        self.inspector.enlarge_toggled.connect(self.set_scan_enlarged)
         # Once the sheet has been read, bring it into view: the operator asked
         # to see the evidence, and it may be below the fold.
         self.inspector.loaded.connect(self._show_loaded_scan)
@@ -2151,11 +2157,38 @@ class AttendancePage(WorkflowPage):
                     filters=self._current_filter(),
                 )
             )
+            if self.status_filter.currentText() == CHANGED_BY_OPERATOR:
+                self.state.entries = self._changed_by_operator(self.state.entries)
         self._rebuild_table()
         self._restore_selection(
             wanted, row if keep_inspector or advance else None, keep_inspector
         )
         self._refresh_summary()
+
+    def _changed_by_operator(
+        self, entries: list[ReconciliationEntry]
+    ) -> list[ReconciliationEntry]:
+        """The entries with a script an operator corrected or assigned."""
+        database = self.database
+        set_corrected: set[int] = set()
+        if database is not None and self.state.batch_id is not None:
+            set_corrected = {
+                scan_id
+                for scan_id, value in review_store.effective_set_codes(
+                    database, self.state.batch_id
+                ).items()
+                if value.was_corrected
+            }
+        return [
+            entry
+            for entry in entries
+            if any(
+                view.script.corrected_by_human
+                or view.assignment.value == "human"
+                or view.script.scan_id in set_corrected
+                for view in entry.scripts
+            )
+        ]
 
     def _read_dispositions(self, state: LifecycleState) -> list[RescanCase]:
         """This set's excluded or deferred sheets, searched like the table."""
@@ -3262,6 +3295,20 @@ class AttendancePage(WorkflowPage):
         # Bring the evidence into view in the detail pane.
         self.detail_scroll.ensureWidgetVisible(self.inspector_heading, 0, 0)
         return started
+
+    def set_scan_enlarged(self, enlarged: bool) -> None:
+        """Show the scan as tall as the detail panel, or back at its small size."""
+        if enlarged:
+            height = self.detail_scroll.viewport().height() - 8
+            self.inspector.set_view_height(height)
+            QTimer.singleShot(
+                0,
+                lambda: self.detail_scroll.ensureWidgetVisible(
+                    self.inspector.view_tabs, 0, 0
+                ),
+            )
+        else:
+            self.inspector.set_view_height(None)
 
     def _show_loaded_scan(self) -> None:
         """Scroll the freshly loaded scan into view in the detail pane."""

@@ -23,6 +23,10 @@ produced them, because that is how the work was sequenced and how
   script found*, unknown-ID or unread-ID row opens its scan with the Student
   ID box below it; when one expected-present candidate is clearly the closest
   ID it is offered in the box. Nothing is stored until Apply (or Enter).
+- **Attendance: "Changed by operator" filter** - rows with a script whose
+  Student ID or set a reviewer corrected, or that a reviewer assigned.
+- **Double-click the scan** in the Attendance inspector to enlarge it to the
+  height of the panel; double-click again to shrink it.
 - **Attendance: Export View...** saves the rows shown (current filter,
   search and sort) as Excel or CSV - for example the unresolved exceptions.
   Cell text is never turned into a formula.

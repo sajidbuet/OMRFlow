@@ -33,7 +33,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QGridLayout,
@@ -87,6 +87,9 @@ READ_TAB = 1
 
 EDITOR_KINDS: tuple[FieldKind, ...] = (FieldKind.IDENTIFIER, FieldKind.SET_CODE)
 
+SMALL_VIEW_HEIGHT = 280
+"""The scan's height until it is double-clicked to panel size."""
+
 
 class ScriptInspector(QWidget):
     """Show one script's evidence, and correct its Student ID or set code.
@@ -102,6 +105,8 @@ class ScriptInspector(QWidget):
 
     loaded = Signal()
     corrected = Signal(int)
+    enlarge_toggled = Signal(bool)
+    """The scan was double-clicked: ``True`` asks for it large, ``False`` small."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -139,7 +144,11 @@ class ScriptInspector(QWidget):
         self.read_view = ScanPreviewView()
         self.read_view.setObjectName("inspectorReadView")
         self.view_tabs.addTab(self.read_view, "As read (ID and set code)")
-        self.view_tabs.setMinimumHeight(280)
+        self.view_tabs.setMinimumHeight(SMALL_VIEW_HEIGHT)
+        self._enlarged = False
+        for view in (self.original_view, self.read_view):
+            view.viewport().installEventFilter(self)
+            view.setToolTip("Double-click to enlarge the scan to the panel; again to shrink.")
         self.view_tabs.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
@@ -153,6 +162,44 @@ class ScriptInspector(QWidget):
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
         self.clear()
+
+    # ------------------------------------------------------------------
+    # Enlarging the scan
+    # ------------------------------------------------------------------
+    @property
+    def enlarged(self) -> bool:
+        """Whether the scan is shown at panel size."""
+        return self._enlarged
+
+    def set_view_height(self, height: int | None) -> None:
+        """Show the scan ``height`` pixels tall, or at its small size for ``None``."""
+        self._enlarged = height is not None
+        target = max(height or SMALL_VIEW_HEIGHT, SMALL_VIEW_HEIGHT)
+        self.view_tabs.setMinimumHeight(target)
+        if height is None:
+            self.view_tabs.setMaximumHeight(16_777_215)
+        # Re-fit once the new size has been laid out; a framed region
+        # re-frames itself on resize.
+        QTimer.singleShot(0, self._refit)
+
+    def _refit(self) -> None:
+        for view in (self.original_view, self.read_view):
+            if view.has_page and view.focus_rect is None:
+                view.fit_to_window()
+
+    def toggle_enlarged(self) -> None:
+        """Ask the embedding stage for the other size."""
+        self.enlarge_toggled.emit(not self._enlarged)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """A double-click on either scan toggles its size."""
+        if event.type() == QEvent.Type.MouseButtonDblClick and watched in (
+            self.original_view.viewport(),
+            self.read_view.viewport(),
+        ):
+            self.toggle_enlarged()
+            return True
+        return super().eventFilter(watched, event)
 
     # ------------------------------------------------------------------
     # Construction

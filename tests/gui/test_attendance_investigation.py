@@ -870,3 +870,37 @@ class TestTheStudentIdBoxIsReadyAtOnce:
         page.status_filter.setCurrentIndex(0)  # Everything
         select(page, "170501")
         assert page.inspector.scan_id is None
+
+
+class TestChangedByOperatorFilter:
+    def test_a_corrected_script_is_listed(self, qtbot, page: AttendancePage, confirmed):
+        index = page.status_filter.findText("Changed by operator")
+        assert index >= 0
+        page.status_filter.setCurrentIndex(index)
+        assert page.state.entries == []
+        page.status_filter.setCurrentIndex(1)
+        select(page, "170504")
+        inspect(qtbot, page)
+        correct_id(qtbot, page, "170503")
+        page.status_filter.setCurrentIndex(index)
+        assert [e.candidate_id for e in page.state.entries] == ["170503"]
+
+
+class TestEnlargingTheScan:
+    def test_double_click_toggles_panel_size(self, qtbot, page: AttendancePage):
+        from omr_scanner.gui.review.inspector import SMALL_VIEW_HEIGHT
+
+        page.resize(1400, 900)
+        page.show()
+        with qtbot.waitSignal(page.inspector.loaded, timeout=TIMEOUT_MS):
+            select(page, "170504")
+        viewport = page.inspector.original_view.viewport()
+        QTest.mouseDClick(viewport, Qt.MouseButton.LeftButton)
+        assert page.inspector.enlarged is True
+        assert page.inspector.view_tabs.minimumHeight() >= SMALL_VIEW_HEIGHT
+        assert page.inspector.view_tabs.minimumHeight() >= (
+            page.detail_scroll.viewport().height() - 8
+        )
+        QTest.mouseDClick(viewport, Qt.MouseButton.LeftButton)
+        assert page.inspector.enlarged is False
+        assert page.inspector.view_tabs.minimumHeight() == SMALL_VIEW_HEIGHT
