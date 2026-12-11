@@ -22,6 +22,20 @@ produced them, because that is how the work was sequenced and how
 
 ### Added
 
+- **Results: Marked sheet.** A *Marked sheet* tab beside the per-question
+  table draws the selected candidate's score on their own straightened sheet:
+  alignment markers boxed; right answers ringed green; wrong marks crossed in
+  red with the right answer ringed; the answer to a blank question ringed with
+  a dashed line; each question's mark (`+1`, `-0.5`, `0`) with a tick or cross
+  beside it (orange-edged when corrected on Resolve); and the calculation
+  ("N correct x 1 - M wrong x 0.5 = T", plus "Raised to the minimum" when
+  clamped) in a white box beside the set code. Expelled candidates' scripts
+  are stamped EXPELLED with no calculation. Wheel to zoom, double-click for
+  100%; *Export Image...* saves PNG or JPEG.
+- **Results: Annotate Scripts...** writes every listed candidate's marked
+  sheet to a folder as PNG or JPEG, in the background with progress and
+  Cancel (the filter and search narrow what is written).
+
 - **Candidate room.** The attendance import reads a *Room* column (Room,
   Room No., Hall, Venue). When the imported worksheet has none, rooms are read
   from another worksheet of the same file listing Roll No. and Room (for

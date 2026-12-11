@@ -1090,6 +1090,24 @@ def expelled_candidates(database: ProjectDatabase, batch_id: str) -> frozenset[s
     return frozenset(by_sheet | {str(item) for item in by_decision if item})
 
 
+def expelled_scans(database: ProjectDatabase, batch_id: str) -> dict[str, tuple[int, ...]]:
+    """Each expelled candidate's cancelled scripts, by Student ID.
+
+    The sheets behind :func:`expelled_candidates` - what a marked-sheet view
+    stamps EXPELLED. A candidate expelled with no script on file is listed by
+    :func:`expelled_candidates` but has no entry here.
+    """
+    found: dict[str, list[int]] = {}
+    for scan_id, case in sorted(_session_cases_of(database, batch_id).items()):
+        if (
+            case.state is LifecycleState.EXCLUDED
+            and case.reason is RejectionReason.EXPELLED
+            and case.identity
+        ):
+            found.setdefault(case.identity, []).append(int(scan_id))
+    return {key: tuple(value) for key, value in found.items()}
+
+
 def defer_scan(
     database: ProjectDatabase, scan_id: int, *, reviewer: str, note: str = ""
 ) -> RescanCase:

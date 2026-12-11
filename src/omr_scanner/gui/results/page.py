@@ -29,12 +29,17 @@ import html
 import logging
 from dataclasses import dataclass, field
 from fractions import Fraction
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -42,6 +47,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QProgressBar,
+    QProgressDialog,
     QPushButton,
     QSplitter,
     QTableWidget,
@@ -67,6 +73,12 @@ from omr_scanner.gui.reports.worker import (
     ReportRunResult,
 )
 from omr_scanner.gui.results.dashboard import DashboardInputs, ResultsDashboard
+from omr_scanner.gui.results.marked_sheet import (
+    IMAGE_FORMATS,
+    AnnotateSummary,
+    AnnotateWorker,
+    MarkedSheetPanel,
+)
 from omr_scanner.gui.results.policy_dialog import ScoringPolicyDialog
 from omr_scanner.gui.results.worker import ScoringResult, ScoringWorker
 from omr_scanner.gui.table_fill import bulk_fill
@@ -74,6 +86,7 @@ from omr_scanner.gui.theme import Spacing
 from omr_scanner.gui.ui_scale import scale_layout
 from omr_scanner.services import (
     batch_store,
+    marked_sheet,
     project_sets,
     report_store,
     result_analytics,
@@ -87,6 +100,7 @@ from omr_scanner.services import (
     session_scope,
 )
 from omr_scanner.services.answer_key import AnswerKeyError, QuestionPlan, plan_for
+from omr_scanner.services.marked_sheet import SheetJob
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Collection, Sequence
@@ -197,6 +211,9 @@ class ResultsPage(WorkflowPage):
         self._worker: ScoringWorker | None = None
         self._workers: list[ScoringWorker | ReportGenerationWorker] = []
         self._closing = False
+        self._annotator: AnnotateWorker | None = None
+        self._expelled_cache: tuple[frozenset[str], dict[str, tuple[int, ...]]] | None = None
+        self.last_annotation: AnnotateSummary | None = None
 
         # The existing stage, unchanged, is the first tab; the analytics
         # dashboard is a second, read-only one beside it. Nothing on the
@@ -350,9 +367,21 @@ class ResultsPage(WorkflowPage):
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         layout.addWidget(self.table, stretch=1)
 
+        footer = QHBoxLayout()
         self.count_label = QLabel("")
         self.count_label.setObjectName("resultsCountLabel")
-        layout.addWidget(self.count_label)
+        footer.addWidget(self.count_label, stretch=1)
+        self.annotate_button = QPushButton(load_icon("save"), "Annotate Scripts...")
+        self.annotate_button.setObjectName("annotateScriptsButton")
+        self.annotate_button.setToolTip(
+            "Save every listed candidate's marked sheet - the score worked out on "
+            "the scan - as a PNG or JPEG file in a folder. Narrow the list with the "
+            "filter or search first to annotate only some. Expelled candidates' "
+            "scripts are stamped EXPELLED; absent candidates have no sheet."
+        )
+        self.annotate_button.clicked.connect(self.prompt_annotate)
+        footer.addWidget(self.annotate_button)
+        layout.addLayout(footer)
         return panel
 
     def _build_detail_panel(self) -> QWidget:
@@ -378,7 +407,21 @@ class ResultsPage(WorkflowPage):
             QHeaderView.ResizeMode.ResizeToContents
         )
         self.detail_table.horizontalHeader().setStretchLastSection(True)
-        layout.addWidget(self.detail_table, stretch=1)
+
+        # The questions as a table, and the same marks drawn on the sheet.
+        self.detail_tabs = QTabWidget()
+        self.detail_tabs.setObjectName("resultDetailTabs")
+        self.detail_tabs.addTab(self.detail_table, "Questions")
+        self.marked_sheet = MarkedSheetPanel()
+        self.detail_tabs.addTab(self.marked_sheet, "Marked sheet")
+        self.detail_tabs.setTabToolTip(
+            1,
+            "The candidate's straightened answer sheet with the score worked out "
+            "on it: right answers ringed green, wrong marks crossed, each "
+            "question's mark beside it and the calculation beside the set code.",
+        )
+        self.detail_tabs.currentChanged.connect(lambda _index: self._refresh_marked_sheet())
+        layout.addWidget(self.detail_tabs, stretch=1)
 
         buttons = QHBoxLayout()
         self.review_button = QPushButton(load_icon("list-checks"), "Review Sheet...")
@@ -954,6 +997,7 @@ class ResultsPage(WorkflowPage):
     def refresh_table(self) -> None:
         """Re-read the results and rebuild the table."""
         database = self.database
+        self._expelled_cache = None
         selected = self.selected_result()
         keep = selected.candidate_id if selected else None
 
@@ -1107,6 +1151,170 @@ class ResultsPage(WorkflowPage):
     def _on_selection_changed(self) -> None:
         """Show whatever the table now has selected."""
         self._show_result(self.selected_result())
+        self._refresh_marked_sheet()
+
+    # ------------------------------------------------------------------
+    # Marked sheets
+    # ------------------------------------------------------------------
+    def _expelled(self) -> tuple[frozenset[str], dict[str, tuple[int, ...]]]:
+        """Who was expelled in this session, and their cancelled scripts (cached)."""
+        database = self.database
+        if database is None or self.state.batch_id is None:
+            return frozenset(), {}
+        if self._expelled_cache is None:
+            self._expelled_cache = (
+                scan_lifecycle.expelled_candidates(database, self.state.batch_id),
+                scan_lifecycle.expelled_scans(database, self.state.batch_id),
+            )
+        return self._expelled_cache
+
+    def sheet_jobs(self, results: Sequence[StoredResult]) -> list[SheetJob]:
+        """What to draw for each of ``results``."""
+        database = self.database
+        if database is None:
+            return []
+        expelled, scans = self._expelled()
+        return marked_sheet.jobs_for(
+            database, results, expelled=expelled, expelled_scans=scans
+        )
+
+    def _refresh_marked_sheet(self) -> None:
+        """Draw the selected candidate's sheet, when the *Marked sheet* tab is open."""
+        if self.detail_tabs.currentWidget() is not self.marked_sheet:
+            return
+        self.marked_sheet.set_template(self.state.template)
+        result = self.selected_result()
+        if result is None:
+            self.marked_sheet.clear()
+            return
+        jobs = self.sheet_jobs([result])
+        if jobs:
+            self.marked_sheet.show_job(jobs[0])
+
+    def prompt_annotate(self, _checked: bool = False) -> bool:
+        """Ask for a folder and a format, then annotate every listed script."""
+        results = list(self.state.results)
+        if not results or self.state.template is None:
+            QMessageBox.information(
+                self,
+                "Nothing to annotate",
+                "List some results first (and make sure the template is loaded).",
+            )
+            return False
+        dialog = QDialog(self)
+        dialog.setObjectName("annotateScriptsDialog")
+        dialog.setWindowTitle("Annotate Scripts")
+        form = QFormLayout(dialog)
+        intro = QLabel(
+            f"Save the marked sheet of each of the <b>{len(results)}</b> listed "
+            "candidate(s). Absent candidates and results that cannot be scored "
+            "have no sheet and are skipped."
+        )
+        intro.setWordWrap(True)
+        form.addRow(intro)
+        folder_row = QHBoxLayout()
+        folder_edit = QLineEdit(str(self._annotate_folder_default()))
+        folder_edit.setObjectName("annotateFolderEdit")
+        folder_row.addWidget(folder_edit, stretch=1)
+        browse = QPushButton("Browse...")
+
+        def _browse() -> None:
+            chosen = QFileDialog.getExistingDirectory(
+                dialog, "Folder for the marked sheets", folder_edit.text()
+            )
+            if chosen:
+                folder_edit.setText(chosen)
+
+        browse.clicked.connect(_browse)
+        folder_row.addWidget(browse)
+        form.addRow("Folder:", folder_row)
+        format_combo = QComboBox()
+        format_combo.setObjectName("annotateFormatCombo")
+        for label, extension in IMAGE_FORMATS:
+            format_combo.addItem(
+                f"{label} (.{extension})"
+                + (" - lossless, about 6 MB a sheet" if extension == "png"
+                   else " - about 1 MB a sheet"),
+                extension,
+            )
+        form.addRow("Format:", format_combo)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted or not folder_edit.text().strip():
+            return False
+        return self.annotate_scripts_to(
+            Path(folder_edit.text().strip()), str(format_combo.currentData())
+        )
+
+    def _annotate_folder_default(self) -> Path:
+        session = self.state.session
+        base = Path(session.project.root) if session is not None else Path.home()
+        return base / "marked_sheets"
+
+    def annotate_scripts_to(self, folder: Path, extension: str = "png") -> bool:
+        """Write every listed candidate's marked sheet into ``folder``, in the background."""
+        if self._annotator is not None and self._annotator.isRunning():
+            return False
+        template = self.state.template
+        if template is None:
+            return False
+        jobs = self.sheet_jobs(list(self.state.results))
+        if not jobs:
+            return False
+        worker = AnnotateWorker(jobs, template, folder, extension, self)
+        progress = QProgressDialog("Annotating scripts...", "Cancel", 0, 0, self)
+        progress.setObjectName("annotateProgress")
+        progress.setWindowTitle("Annotate Scripts")
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(300)
+        progress.canceled.connect(worker.cancel)
+
+        def _progress(done: int, total: int) -> None:
+            progress.setMaximum(max(total, 1))
+            progress.setValue(done)
+            progress.setLabelText(f"Annotating scripts... {done} of {total}")
+
+        worker.progress.connect(_progress)
+        worker.finished_run.connect(lambda summary: self._on_annotated(summary, progress))
+        self._annotator = worker
+        self.annotate_button.setEnabled(False)
+        worker.start()
+        return True
+
+    def _on_annotated(self, summary: AnnotateSummary, progress: QProgressDialog) -> None:
+        """Say what an *Annotate Scripts* run wrote."""
+        progress.reset()
+        progress.deleteLater()
+        self.last_annotation = summary
+        self._update_enabled()
+        if self._closing:
+            return
+        lines = [
+            f"Wrote <b>{len(summary.written)}</b> marked sheet(s) to<br>"
+            f"<code>{html.escape(str(summary.folder))}</code>."
+        ]
+        if summary.cancelled:
+            lines.append("Stopped before the end, as asked.")
+        if summary.skipped:
+            lines.append(
+                f"Skipped <b>{len(summary.skipped)}</b> with no sheet to mark "
+                "(absent, not scored, or no script on file)."
+            )
+        if summary.failed:
+            shown = "".join(
+                f"<br>{html.escape(candidate)}: {html.escape(reason)}"
+                for candidate, reason in summary.failed[:8]
+            )
+            more = len(summary.failed) - 8
+            lines.append(
+                f"<b>{len(summary.failed)}</b> could not be drawn:{shown}"
+                + (f"<br>... and {more} more." if more > 0 else "")
+            )
+        QMessageBox.information(self, "Annotate Scripts", "<br><br>".join(lines))
 
     def _refresh_batch_label(self) -> None:
         """Name the batch being marked."""
@@ -1340,6 +1548,11 @@ class ResultsPage(WorkflowPage):
             self.review_button.setEnabled(False)
             return
         selected = self.selected_result()
+        self.annotate_button.setEnabled(
+            bool(self.state.results)
+            and self.state.template is not None
+            and not (self._annotator is not None and self._annotator.isRunning())
+        )
         self.configure_button.setEnabled(database is not None)
         self.check_button.setEnabled(ready)
         self.score_button.setEnabled(ready)
@@ -1358,6 +1571,10 @@ class ResultsPage(WorkflowPage):
             if worker.isRunning():
                 worker.cancel()
                 worker.wait(10_000)
+        if self._annotator is not None and self._annotator.isRunning():
+            self._annotator.cancel()
+            self._annotator.wait(30_000)
+        self.marked_sheet.shutdown()
         self.dashboard.shutdown()
 
     def closeEvent(self, event: object) -> None:

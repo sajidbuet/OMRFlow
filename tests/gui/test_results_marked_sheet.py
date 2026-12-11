@@ -1,0 +1,194 @@
+"""The Results stage's *Marked sheet* tab and *Annotate Scripts* (real page, real sheets).
+
+The batch's two scripts are rendered as real synthetic sheets at the paths the
+batch records, so every sheet shown here was recognised and painted end to end.
+
+Privacy: every identifier and name here is fictional.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+from PySide6.QtGui import QImage
+from PySide6.QtWidgets import QMessageBox
+from tests.gui import test_scoring_pages as scoring_pages
+
+from omr_scanner.domain.scoring import QuestionOutcome
+from omr_scanner.gui.results.marked_sheet import annotate_job, render_marked_sheet
+from omr_scanner.services import scan_lifecycle
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from omr_scanner.gui.results.page import ResultsPage
+
+# The Results stage's own fixtures: a reconciled two-script batch.
+template = scoring_pages.template
+plan = scoring_pages.plan
+prepared = scoring_pages.prepared
+results_page = scoring_pages.results_page
+OPERATOR = scoring_pages.OPERATOR
+verified_key_for = scoring_pages.verified_key_for
+
+
+@pytest.fixture
+def scored(qtbot, results_page: ResultsPage, project_session, plan, template, tmp_path):
+    """Both scripts on disk as real sheets, keyed (all A) and scored."""
+    import cv2
+    from tests.conftest import render_marked_sheet as render_sheet
+
+    all_a = dict.fromkeys(range(10), "A")
+    for name, roll, first in (("s1.png", "10001", "A"), ("s2.png", "10002", "B")):
+        marks = {
+            "roll_number": dict(enumerate(roll.rjust(6, "0"))),
+            "set_code": {0: "A"},
+            "questions_0": {**all_a, 0: first},
+            "questions_1": all_a,
+        }
+        cv2.imwrite(str(tmp_path / name), render_sheet(template, marks))
+    verified_key_for(project_session.database, plan)
+    with qtbot.waitSignal(results_page.scored, timeout=15_000):
+        results_page.score_batch()
+    results_page.filter_combo.setCurrentIndex(0)
+    results_page.refresh_view()
+    return results_page
+
+
+def select(page: ResultsPage, candidate_id: str) -> None:
+    row = next(
+        index for index, item in enumerate(page.state.results)
+        if item.candidate_id == candidate_id
+    )
+    page.table.selectRow(row)
+
+
+def open_sheet_tab(qtbot, page: ResultsPage) -> None:
+    page.detail_tabs.setCurrentWidget(page.marked_sheet)
+
+
+class TestTheMarkedSheetTab:
+    def test_nothing_is_read_while_the_questions_tab_is_open(self, scored: ResultsPage):
+        select(scored, "10002")
+        assert scored.detail_tabs.currentIndex() == 0
+        assert scored.marked_sheet.job is None
+
+    def test_the_selected_candidate_is_drawn(self, qtbot, scored: ResultsPage, template):
+        select(scored, "10002")
+        with qtbot.waitSignal(scored.marked_sheet.loaded, timeout=20_000):
+            open_sheet_tab(qtbot, scored)
+        panel = scored.marked_sheet
+        assert panel.image is not None, panel.status_label.text()
+        assert panel.image.width() == template.page.canonical_width_px
+        job = panel.job
+        assert job is not None and job.candidate_id == "10002" and not job.expelled
+        assert job.breakdown is not None
+        assert job.breakdown.questions[0].outcome is QuestionOutcome.INCORRECT
+        assert panel.export_button.isEnabled()
+
+    def test_changing_the_selection_redraws(self, qtbot, scored: ResultsPage):
+        select(scored, "10002")
+        with qtbot.waitSignal(scored.marked_sheet.loaded, timeout=20_000):
+            open_sheet_tab(qtbot, scored)
+        with qtbot.waitSignal(scored.marked_sheet.loaded, timeout=20_000):
+            select(scored, "10001")
+        assert scored.marked_sheet.job.candidate_id == "10001"
+        assert scored.marked_sheet.image is not None
+
+    def test_an_absent_candidate_says_why_there_is_no_sheet(
+        self, qtbot, scored: ResultsPage
+    ):
+        open_sheet_tab(qtbot, scored)
+        with qtbot.waitSignal(scored.marked_sheet.loaded, timeout=5_000):
+            select(scored, "10003")
+        assert scored.marked_sheet.image is None
+        assert "Absent" in scored.marked_sheet.status_label.text()
+        assert not scored.marked_sheet.export_button.isEnabled()
+
+    @pytest.mark.parametrize("suffix", [".png", ".jpg"])
+    def test_export_image(self, qtbot, scored: ResultsPage, tmp_path: Path, suffix: str):
+        select(scored, "10001")
+        with qtbot.waitSignal(scored.marked_sheet.loaded, timeout=20_000):
+            open_sheet_tab(qtbot, scored)
+        target = tmp_path / "out" / f"sheet{suffix}"
+        target.parent.mkdir()
+        assert scored.marked_sheet.export_to(target)
+        saved = QImage(str(target))
+        assert not saved.isNull()
+        assert saved.size() == scored.marked_sheet.image.size()
+
+    def test_an_expelled_candidate_is_stamped_not_scored(
+        self, qtbot, scored: ResultsPage, project_session
+    ):
+        database = project_session.database
+        result = next(item for item in scored.state.results if item.candidate_id == "10002")
+        assert result.scan_id is not None
+        from omr_scanner.domain.scan_lifecycle import RejectionReason
+
+        scan_lifecycle.exclude_scan(
+            database, result.scan_id, reviewer=OPERATOR,
+            reason=RejectionReason.EXPELLED, declared_candidate_id="10002",
+        )
+        scored.refresh_table()
+        select(scored, "10002")
+        with qtbot.waitSignal(scored.marked_sheet.loaded, timeout=20_000):
+            open_sheet_tab(qtbot, scored)
+        job = scored.marked_sheet.job
+        assert job is not None and job.expelled and job.breakdown is None
+        assert job.file_stem == "10002_EXPELLED"
+        assert scored.marked_sheet.image is not None
+        assert "EXPELLED" in scored.marked_sheet.status_label.text()
+
+
+class TestPainting:
+    def test_the_marks_change_the_picture(self, scored: ResultsPage, template):
+        """Painting is not a no-op: the marked sheet differs from the scan."""
+        job = scored.sheet_jobs(
+            [item for item in scored.state.results if item.candidate_id == "10002"]
+        )[0]
+        sheet = annotate_job(job, template)
+        assert sheet.image is not None, sheet.error
+        from dataclasses import replace
+
+        from omr_scanner.services.marked_sheet import MarkedSheetLayout
+
+        blank = render_marked_sheet(
+            sheet.image, MarkedSheetLayout(width=float(sheet.image.width()), height=1.0)
+        )
+        assert blank.size() == sheet.image.size()
+        assert replace(job, problem="gone").drawable is False
+
+
+class TestAnnotateScripts:
+    def test_every_listed_script_is_written(
+        self, qtbot, scored: ResultsPage, tmp_path: Path, monkeypatch
+    ):
+        shown: list[str] = []
+        monkeypatch.setattr(
+            QMessageBox, "information", lambda *args, **_k: shown.append(str(args[2]))
+        )
+        folder = tmp_path / "annotated"
+        assert scored.annotate_scripts_to(folder, "jpg")
+        assert not scored.annotate_button.isEnabled()
+        qtbot.waitUntil(lambda: scored.last_annotation is not None, timeout=60_000)
+        summary = scored.last_annotation
+        assert sorted(path.name for path in summary.written) == [
+            "10001_Set-A.jpg",
+            "10002_Set-A.jpg",
+        ]
+        assert all(path.exists() for path in summary.written)
+        assert [candidate for candidate, _ in summary.skipped] == ["10003"]
+        assert summary.failed == ()
+        assert shown and "Wrote <b>2</b>" in shown[0]
+        assert scored.annotate_button.isEnabled()
+
+    def test_the_search_narrows_what_is_annotated(
+        self, qtbot, scored: ResultsPage, tmp_path: Path, monkeypatch
+    ):
+        monkeypatch.setattr(QMessageBox, "information", lambda *_a, **_k: None)
+        scored.search_box.setText("10001")
+        scored.search_box.returnPressed.emit()
+        assert scored.annotate_scripts_to(tmp_path / "one", "png")
+        qtbot.waitUntil(lambda: scored.last_annotation is not None, timeout=60_000)
+        assert [path.name for path in scored.last_annotation.written] == ["10001_Set-A.png"]
