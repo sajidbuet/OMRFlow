@@ -484,9 +484,16 @@ class RescanPanel(QWidget):
                 item.setToolTip(candidate_tooltip(candidate))
                 self.candidates_list.addItem(item)
         self.import_button.setEnabled(can_decide and outstanding)
-        self.undo_button.setVisible(outstanding)
+        excluded = case.state is LifecycleState.EXCLUDED
+        self.undo_button.setText("Restore" if excluded else "Undo Reject")
+        self.undo_button.setToolTip(
+            "Return this excluded sheet to active review, exactly as it was."
+            if excluded
+            else "Take back the rejection; the sheet counts again."
+        )
+        self.undo_button.setVisible(outstanding or excluded)
         self.undo_button.setEnabled(
-            can_decide and outstanding and case.file_state is FileState.PRESENT
+            can_decide and (outstanding or excluded) and case.file_state is FileState.PRESENT
         )
         self.unlink_button.setVisible(superseded)
         self.unlink_button.setEnabled(

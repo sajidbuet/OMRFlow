@@ -101,6 +101,7 @@ from omr_scanner.domain.review import (
 )
 from omr_scanner.domain.scan_lifecycle import (
     FileState,
+    LifecycleState,
     RejectionReason,
     RescanCase,
 )
@@ -4982,9 +4983,18 @@ class ResolvePage(WorkflowPage):
         # content-addressed copies' (revised phase 8).
         cases = session_sheets.with_original_names(
             database,
-            scan_lifecycle.list_cases(
-                database, batch_id, include_completed=True, session_wide=True
-            ),
+            [
+                *scan_lifecycle.list_cases(
+                    database, batch_id, include_completed=True, session_wide=True
+                ),
+                # Rejected / excluded sheets (wrong document, expelled, ...) are
+                # listed too, after the rescan cases: no rescan is awaited, but
+                # an operator looking for "the rejected sheets" must find them,
+                # and Restore them from here.
+                *scan_lifecycle.list_dispositions(
+                    database, batch_id, states=(LifecycleState.EXCLUDED,)
+                ),
+            ],
             ("scan_id", "source_name"),
             ("replacement_scan_id", "replacement_name"),
         )
@@ -5260,7 +5270,14 @@ class ResolvePage(WorkflowPage):
         if case is None or database is None:
             return False
         try:
-            scan_lifecycle.undo_reject(database, case.scan_id, reviewer=self.state.reviewer)
+            if case.state is LifecycleState.EXCLUDED:
+                scan_lifecycle.restore_scan(
+                    database, case.scan_id, reviewer=self.state.reviewer
+                )
+            else:
+                scan_lifecycle.undo_reject(
+                    database, case.scan_id, reviewer=self.state.reviewer
+                )
         except OMRScannerError as exc:
             report_error(self, exc, context="Undo reject")
             return False

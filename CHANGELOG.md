@@ -23,6 +23,13 @@ produced them, because that is how the work was sequenced and how
   script found*, unknown-ID or unread-ID row opens its scan with the Student
   ID box below it; when one expected-present candidate is clearly the closest
   ID it is offered in the box. Nothing is stored until Apply (or Enter).
+- **Attendance: Expel Candidate...** cancels the selected script and records
+  the expulsion against the row's candidate (asking for the Student ID when it
+  was not read); the row then shows *Expelled*. *Reject / Exclude* with the
+  expelled reason now records the ID too.
+- **Resolve: Rejected / Rescan** also lists excluded sheets (wrong document,
+  expelled, ...) with **Restore**. **Review Conflicts** opens it when no
+  conflict is open but a sheet awaits its rescan.
 - **Attendance: "Changed by operator" filter** - rows with a script whose
   Student ID or set a reviewer corrected, or that a reviewer assigned.
 - **Double-click the scan** in the Attendance inspector to enlarge it to the

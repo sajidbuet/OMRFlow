@@ -904,3 +904,45 @@ class TestEnlargingTheScan:
         QTest.mouseDClick(viewport, Qt.MouseButton.LeftButton)
         assert page.inspector.enlarged is False
         assert page.inspector.view_tabs.minimumHeight() == SMALL_VIEW_HEIGHT
+
+
+class TestExpellingFromAttendance:
+    def test_expel_records_the_candidate_and_shows_expelled(
+        self, qtbot, page: AttendancePage, monkeypatch
+    ):
+        from omr_scanner.services import scan_lifecycle
+
+        monkeypatch.setattr(page, "confirm_expel", lambda *_a: True)
+        select(page, "170504")
+        assert page.expel_button.isVisible() or page.expel_button.isEnabled()
+        with qtbot.waitSignal(page.reconciled, timeout=TIMEOUT_MS):
+            assert page.expel_selected_candidate() is True
+        assert "170504" in scan_lifecycle.expelled_candidates(
+            page.database, page.state.batch_id
+        )
+        page.status_filter.setCurrentIndex(0)
+        statuses = {
+            page.table.item(r, 1).text(): page.table.item(r, 0).text()
+            for r in range(page.table.rowCount())
+        }
+        assert statuses["170504"] == "✖ Expelled"
+
+    def test_an_unread_id_is_asked_for(self, qtbot, page: AttendancePage, monkeypatch):
+        from omr_scanner.services import scan_lifecycle
+
+        asked: list[str] = []
+        monkeypatch.setattr(page, "confirm_expel", lambda *_a: True)
+        monkeypatch.setattr(
+            page, "ask_expelled_id", lambda sheet: asked.append(sheet) or "170505"
+        )
+        unread = next(
+            e.candidate_id for e in page.state.entries
+            if e.status is ReconciliationStatus.UNRESOLVED_CANDIDATE_ID
+        )
+        select(page, unread)
+        with qtbot.waitSignal(page.reconciled, timeout=TIMEOUT_MS):
+            assert page.expel_selected_candidate() is True
+        assert asked
+        assert "170505" in scan_lifecycle.expelled_candidates(
+            page.database, page.state.batch_id
+        )

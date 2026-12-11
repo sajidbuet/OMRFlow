@@ -274,6 +274,7 @@ ALL_CANDIDATES = "All candidates"
 EXCEPTIONS_ONLY = "Exceptions only"
 REJECTED_SHEETS = "Rejected / excluded sheets"
 CHANGED_BY_OPERATOR = "Changed by operator"
+EXPELLED_STATUS = "✖ Expelled"
 """Rows with a script whose Student ID or set an operator corrected, or that
 a reviewer assigned to a candidate."""
 DEFERRED_SHEETS = "Deferred sheets"
@@ -514,6 +515,8 @@ class AttendancePage(WorkflowPage):
         self._worker: ReconcileWorker | None = None
         self._workers: list[ReconcileWorker] = []
         self._after_correction: tuple[str, int, int] | None = None
+        self._expelled: frozenset[str] = frozenset()
+        """Student IDs expelled in this session - shown *Expelled*."""
         self._offer_id: str | None = None
         """A Student ID to put in the inspector's box once the scan loads -
         ``""`` focuses the box without a suggestion, ``None`` does nothing."""
@@ -993,6 +996,14 @@ class AttendancePage(WorkflowPage):
         self.exclude_sheet_button.setToolTip(STATE_EXPLANATIONS[LifecycleState.EXCLUDED])
         self.exclude_sheet_button.clicked.connect(self.exclude_selected_script)
         second.addWidget(self.exclude_sheet_button)
+        self.expel_button = QPushButton("Expel Candidate...")
+        self.expel_button.setObjectName("expelCandidateButton")
+        self.expel_button.setToolTip(
+            "Cancel this candidate's script: it is excluded for good (no rescan) "
+            "and the results show the candidate as EXPELLED instead of absent."
+        )
+        self.expel_button.clicked.connect(self.expel_selected_candidate)
+        second.addWidget(self.expel_button)
         self.defer_button = QPushButton("Defer")
         self.defer_button.setObjectName("deferSheetButton")
         self.defer_button.setToolTip(STATE_EXPLANATIONS[LifecycleState.DEFERRED])
@@ -2159,6 +2170,11 @@ class AttendancePage(WorkflowPage):
             )
             if self.status_filter.currentText() == CHANGED_BY_OPERATOR:
                 self.state.entries = self._changed_by_operator(self.state.entries)
+        self._expelled = (
+            scan_lifecycle.expelled_candidates(database, self.state.batch_id)
+            if database is not None and self.state.batch_id is not None
+            else frozenset()
+        )
         self._rebuild_table()
         self._restore_selection(
             wanted, row if keep_inspector or advance else None, keep_inspector
@@ -2328,8 +2344,24 @@ class AttendancePage(WorkflowPage):
             return self.state.dispositions[row]
         return None
 
+    def _is_expelled(self, entry: ReconciliationEntry) -> bool:
+        """Whether this row's candidate was expelled (their script cancelled)."""
+        return bool(entry.candidate_id) and entry.candidate_id in self._expelled
+
     def _entry_values(self, entry: ReconciliationEntry) -> tuple[str, ...]:
         """One reconciliation row's cells, in :data:`TABLE_COLUMNS` order."""
+        if self._is_expelled(entry) and entry.script_count == 0:
+            return (
+                EXPELLED_STATUS,
+                entry.candidate_id,
+                entry.display_name,
+                entry.candidate.room if entry.candidate is not None else "",
+                self._attendance_text(entry),
+                self._script_text(entry),
+                self._recognised_text(entry),
+                "Candidate expelled; script cancelled",
+                "",
+            )
         return (
             self._status_text(entry),
             entry.candidate_id or "(not read)",
@@ -2350,7 +2382,8 @@ class AttendancePage(WorkflowPage):
         self.table.setCurrentCell(-1, -1)
         self.table.setRowCount(len(self.state.entries))
         for row, entry in enumerate(self.state.entries):
-            colour = _status_colour(entry)
+            expelled = self._is_expelled(entry) and entry.script_count == 0
+            colour = Color.TEXT_TERTIARY if expelled else _status_colour(entry)
             values = self._entry_values(entry)
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
@@ -2362,7 +2395,12 @@ class AttendancePage(WorkflowPage):
                     item.setToolTip(value)
                 self.table.setItem(row, column, item)
         self.table.blockSignals(False)
-        outstanding = sum(1 for entry in self.state.entries if entry.needs_attention)
+        outstanding = sum(
+            1
+            for entry in self.state.entries
+            if entry.needs_attention
+            and not (self._is_expelled(entry) and entry.script_count == 0)
+        )
         self.table_count_label.setText(self._empty_or_count(outstanding))
 
     def _empty_or_count(self, outstanding: int) -> str:
@@ -2773,6 +2811,11 @@ class AttendancePage(WorkflowPage):
                 f"<b>{count} copies:</b> select each under <b>Scripts</b> to see "
                 "it below, then keep the right one."
             )
+        if self._is_expelled(entry):
+            lines.append(
+                "<b>Expelled:</b> this candidate's script was cancelled. The results "
+                "show EXPELLED; Restore the sheet (Rejected / excluded sheets) to undo."
+            )
         lines.append(f"<b>Problem:</b> {entry.status.description}")
         explanation = _EXPLANATIONS.get(entry.status)
         if explanation:
@@ -3103,15 +3146,106 @@ class AttendancePage(WorkflowPage):
         if database is None:
             return False
         entry = self._selected_entry()
+        declared = ""
+        if reason is RejectionReason.EXPELLED:
+            declared = self._expelled_id(scan_id) or ""
+            if not declared:
+                return False
         return self._dispose(
             lambda: scan_lifecycle.exclude_scan(
-                database, scan_id, reviewer=self.state.operator, reason=reason, note=note
+                database,
+                scan_id,
+                reviewer=self.state.operator,
+                reason=reason,
+                note=note,
+                declared_candidate_id=declared,
             ),
             kind="exclude",
             affected=(scan_id,),
             done=f"{self._describe_sheet(scan_id).split(' — ')[0]} rejected / excluded "
             f"({reason.label}).",
             keep=entry.candidate_id if entry is not None else None,
+        )
+
+    def _expelled_id(self, scan_id: int) -> str | None:
+        """The Student ID an expulsion of ``scan_id`` is recorded against.
+
+        The selected row's candidate when it has one; otherwise the script's
+        reliable reading; otherwise the operator is asked. ``None`` when they
+        cancel.
+        """
+        entry = self._selected_entry()
+        if entry is not None and entry.candidate_id and entry.is_registered:
+            return entry.candidate_id
+        database = self.database
+        if database is not None:
+            read = scan_lifecycle.current_identity(database, scan_id)[0]
+            unread = entry is not None and (
+                entry.status is ReconciliationStatus.UNRESOLVED_CANDIDATE_ID
+            )
+            if read and not unread and not any(mark in read for mark in "?_"):
+                return read
+        return self.ask_expelled_id(self._describe_sheet(scan_id))
+
+    def ask_expelled_id(self, sheet: str) -> str | None:
+        """Ask for the expelled candidate's Student ID. ``None`` when cancelled."""
+        from PySide6.QtWidgets import QInputDialog
+
+        text, ok = QInputDialog.getText(
+            self,
+            "Expelled candidate's Student ID",
+            f"The Student ID on this sheet was not read:\n\n  {sheet}\n\n"
+            "Type the expelled candidate's Student ID so the results can show "
+            "them as EXPELLED.",
+        )
+        value = text.strip()
+        return value if ok and value else None
+
+    def confirm_expel(self, candidate_id: str, sheet: str) -> bool:
+        """Ask before expelling. A method so a test can answer it."""
+        answer = QMessageBox.question(
+            self,
+            "Expel candidate",
+            f"Expel candidate {candidate_id} and cancel their script?\n\n"
+            f"  {sheet}\n\n"
+            "The script is excluded for good - no rescan is expected - and the "
+            "results show EXPELLED instead of absent. Nothing is deleted; "
+            "Restore undoes it.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def expel_selected_candidate(self) -> bool:
+        """Expel the selected candidate: cancel the selected script."""
+        scan_id = self._selected_scan_id()
+        state = self._selected_state()
+        database = self.database
+        if (
+            database is None
+            or scan_id is None
+            or state not in (LifecycleState.ACTIVE, LifecycleState.DEFERRED)
+        ):
+            return False
+        sheet = self._describe_sheet(scan_id)
+        candidate_id = self._expelled_id(scan_id)
+        if not candidate_id or not self.confirm_expel(candidate_id, sheet):
+            return False
+        note = self.reason_text.text().strip()
+        return self._dispose(
+            lambda: scan_lifecycle.exclude_scan(
+                database,
+                scan_id,
+                reviewer=self.state.operator,
+                reason=RejectionReason.EXPELLED,
+                note=note,
+                declared_candidate_id=candidate_id,
+            ),
+            kind="exclude",
+            affected=(scan_id,),
+            done=f"Candidate {candidate_id} expelled; their script is cancelled "
+            "and the results will show EXPELLED.",
+            keep=candidate_id,
         )
 
     def defer_selected_script(self) -> bool:
@@ -3607,6 +3741,10 @@ class AttendancePage(WorkflowPage):
             state in (LifecycleState.ACTIVE, LifecycleState.DEFERRED)
         )
         self.exclude_sheet_button.setEnabled(can_decide)
+        self.expel_button.setVisible(
+            state in (LifecycleState.ACTIVE, LifecycleState.DEFERRED)
+        )
+        self.expel_button.setEnabled(can_decide)
         self.defer_button.setVisible(active)
         self.defer_button.setEnabled(can_decide)
         restorable = state is not None and state.is_disposition

@@ -1820,7 +1820,22 @@ class MainWindow(QMainWindow):
         template = scan_page.state.template if scan_page is not None else None
         if not page.load_batch(batch_id, template):
             return False
-        return self.show_page("resolve")
+        shown = self.show_page("resolve")
+        session = self._session
+        if (
+            session is not None
+            and page.queue_table.rowCount() == 0
+            and any(
+                case.is_outstanding
+                for case in scan_lifecycle.list_cases(
+                    session.database, batch_id, include_completed=False, session_wide=True
+                )
+            )
+        ):
+            # Nothing to resolve, but a sheet awaits its rescan: show it rather
+            # than an empty queue.
+            page.show_view("rescans")
+        return shown
 
     def apply_config(self, config: AppConfig) -> None:
         """Adopt an edited configuration: persist it and tell the pages.

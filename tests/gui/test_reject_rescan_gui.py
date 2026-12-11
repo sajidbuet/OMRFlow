@@ -664,3 +664,26 @@ class TestTheWindow:
         outcome = window.purge_rejects(PurgeMode.QUARANTINE)
         assert outcome is not None and outcome.processed == 0
         window._session = None
+
+
+class TestExcludedSheetsAreListed:
+    def test_an_excluded_sheet_is_in_the_rejected_view_and_can_be_restored(
+        self, qtbot, resolve: ResolvePage, project_session, processed
+    ):
+        database = project_session.database
+        clean = scan_id_of(project_session, processed, "clean_a.png")
+        scan_lifecycle.exclude_scan(
+            database,
+            clean,
+            reviewer=REVIEWER,
+            reason=RejectionReason.EXPELLED,
+            declared_candidate_id="170504",
+        )
+        resolve.refresh_queue()
+        open_rescan_view(qtbot, resolve)
+        assert [case.scan_id for case in resolve.state.rescan_cases] == [clean]
+        assert resolve.rescan_panel.undo_button.text() == "Restore"
+        assert resolve.rescan_panel.undo_button.isEnabled()
+        with qtbot.waitSignal(resolve.lifecycle_changed, timeout=TIMEOUT_MS):
+            resolve.rescan_panel.undo_button.click()
+        assert resolve.state.rescan_cases == []
