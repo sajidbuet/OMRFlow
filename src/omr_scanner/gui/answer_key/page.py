@@ -132,7 +132,7 @@ NO_REVISION_TEXT = "No saved revision"
 
 FULL_CREDIT_HELP = (
     "These questions receive full credit for every candidate, regardless of "
-    "the marked response. Flagged per set: Set A and Set B need not agree."
+    "the marked response. Flagged per set: each set has its own list."
 )
 
 STATE_GLYPHS: dict[str, str] = {
