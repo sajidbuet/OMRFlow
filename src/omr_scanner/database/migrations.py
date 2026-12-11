@@ -795,6 +795,27 @@ def _migration_017_quality_and_controls(connection: Connection) -> None:
             connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
 
 
+def _migration_018_candidate_room(connection: Connection) -> None:
+    """Record each registered candidate's examination room.
+
+    One additive column, empty for every candidate imported before this
+    version: their lists were read without a room, and nothing is guessed.
+    """
+    existing = {
+        row[1]
+        for row in connection.execute(
+            text("PRAGMA table_info(registered_candidate)")
+        ).all()
+    }
+    if "room" not in existing:
+        connection.execute(
+            text(
+                "ALTER TABLE registered_candidate ADD COLUMN room VARCHAR(64) "
+                "NOT NULL DEFAULT ''"
+            )
+        )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(
         version=1,
@@ -913,6 +934,11 @@ MIGRATIONS: tuple[Migration, ...] = (
             "pinned quality policy and pause / stop intent; per-source intake pause"
         ),
         apply=_migration_017_quality_and_controls,
+    ),
+    Migration(
+        version=18,
+        description="Candidate room: registered_candidate.room",
+        apply=_migration_018_candidate_room,
     ),
 )
 

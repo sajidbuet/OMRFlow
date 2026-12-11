@@ -303,7 +303,7 @@ class TestReconciliationTable:
         imported.status_filter.setCurrentIndex(0)
         select(imported, "100003")
         row = imported.table.currentRow()
-        assert imported.table.item(row, 3).text() == "Marked absent"
+        assert imported.table.item(row, 4).text() == "Marked absent"
 
 
 class TestCoOccurringIssues:
@@ -500,7 +500,7 @@ class TestResolution:
         imported.status_filter.setCurrentIndex(0)
         select(imported, "100005")
         row = imported.table.currentRow()
-        assert "list said marked absent" in imported.table.item(row, 3).text()
+        assert "list said marked absent" in imported.table.item(row, 4).text()
 
     def test_attendance_cannot_be_overridden_for_an_unknown_script(
         self, imported: AttendancePage, monkeypatch
@@ -1393,3 +1393,49 @@ class TestReplacingAnAttendanceFile:
             "Set", "Description", "Attendance file", "Candidates", "Present",
             "Absent", "Status",
         ]
+
+
+class TestRoomAndSorting:
+    @pytest.fixture
+    def with_rooms(self, qtbot, page: AttendancePage, tmp_path: Path) -> AttendancePage:
+        path = tmp_path / "rooms.csv"
+        path.write_text(
+            "Roll No.,Name,Room,Total\n"
+            "100001,CANDIDATE A,R-2,55\n"
+            "100002,CANDIDATE B,R-10,60\n"
+            "100003,CANDIDATE C,R-1,ABSENT\n",
+            encoding="utf-8",
+        )
+        import_roster(qtbot, page, path)
+        page.status_filter.setCurrentIndex(0)  # Everything
+        return page
+
+    def test_the_room_column_shows_the_list_s_room(self, with_rooms: AttendancePage):
+        assert with_rooms.table.horizontalHeaderItem(3).text() == "Room"
+        rooms = {
+            with_rooms.table.item(row, 1).text(): with_rooms.table.item(row, 3).text()
+            for row in range(with_rooms.table.rowCount())
+        }
+        assert rooms["100001"] == "R-2"
+        assert rooms["100003"] == "R-1"
+
+    def test_clicking_a_heading_sorts_and_reverses(self, with_rooms: AttendancePage):
+        header = with_rooms.table.horizontalHeader()
+        header.setSortIndicator(1, Qt.SortOrder.DescendingOrder)
+        ids = [with_rooms.table.item(r, 1).text() for r in range(with_rooms.table.rowCount())]
+        assert ids == sorted(ids, reverse=True)
+        assert [e.candidate_id for e in with_rooms.state.entries] == ids
+        header.setSortIndicator(1, Qt.SortOrder.AscendingOrder)
+        ids = [with_rooms.table.item(r, 1).text() for r in range(with_rooms.table.rowCount())]
+        assert ids == sorted(ids)
+
+    def test_sorting_survives_a_refresh(self, with_rooms: AttendancePage):
+        with_rooms.table.horizontalHeader().setSortIndicator(
+            3, Qt.SortOrder.AscendingOrder
+        )
+        with_rooms.refresh_table()
+        rooms = [
+            with_rooms.table.item(r, 3).text() for r in range(with_rooms.table.rowCount())
+        ]
+        present = [room for room in rooms if room]
+        assert present == sorted(present, key=str.casefold)

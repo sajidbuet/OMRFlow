@@ -784,6 +784,7 @@ class RegisteredCandidate(Base):
         String(10), nullable=False, default="unknown"
     )
     imported_value: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    room: Mapped[str] = mapped_column(String(64), nullable=False, default="")
 
     def __repr__(self) -> str:
         """Return a debugging representation. Deliberately names no candidate."""

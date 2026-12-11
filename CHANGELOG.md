@@ -14,6 +14,13 @@ produced them, because that is how the work was sequenced and how
 
 ### Added
 
+- **Candidate room.** The attendance import reads a *Room* column (Room,
+  Room No., Hall, Venue). When the imported worksheet has none, rooms are read
+  from another worksheet of the same file listing Roll No. and Room (for
+  example *Candidates*). Schema 18 adds `registered_candidate.room`; lists
+  imported earlier show no room until re-imported.
+- **Attendance table:** a *Room* column, and every column sorts on a click of
+  its heading (again to reverse); numbers sort numerically.
 - **Candidate list** setting in *File > Project Configuration*, stored per
   project and recorded in the audit log:
   - *One candidate list per set* - unchanged default.

@@ -373,6 +373,7 @@ def import_roster(
                 source_row=item.source_row,
                 imported_attendance=item.imported_attendance.value,
                 imported_value=item.imported_value,
+                room=item.room,
             )
             for order, item in enumerate(validation.candidates)
         )
@@ -569,6 +570,7 @@ def roster_candidates(
                 source_row=row.source_row,
                 imported_attendance=AttendanceState(row.imported_attendance),
                 imported_value=row.imported_value,
+                room=row.room,
             )
             for row in rows
         )
@@ -603,6 +605,7 @@ def find_candidates(
                 source_row=row.source_row,
                 imported_attendance=AttendanceState(row.imported_attendance),
                 imported_value=row.imported_value,
+                room=row.room,
             )
             for row in rows
         )
@@ -1703,6 +1706,7 @@ def _to_entry(
             source_row=source.source_row,
             imported_attendance=AttendanceState(source.imported_attendance),
             imported_value=source.imported_value,
+            room=source.room,
         )
     issues = frozenset(
         ReconciliationIssue(item) for item in row.issues.split(",") if item

@@ -131,7 +131,7 @@ class RosterImportDialog(QDialog):
         return box
 
     def _build_mapping_box(self) -> QWidget:
-        """The three column dropdowns."""
+        """The column dropdowns."""
         box = QGroupBox("Which column holds what")
         box.setObjectName("rosterMappingBox")
         layout = QFormLayout(box)
@@ -160,6 +160,17 @@ class RosterImportDialog(QDialog):
         )
         self.attendance_combo.currentIndexChanged.connect(self._on_mapping_changed)
         layout.addRow("Marks / Attendance (optional):", self.attendance_combo)
+
+        self.room_combo = QComboBox()
+        self.room_combo.setObjectName("roomColumnCombo")
+        self.room_combo.setToolTip(
+            "The candidate's examination room. When this worksheet has none, "
+            "OMRFlow reads the rooms from another worksheet of the same file "
+            "that lists candidates with a Room column (for example "
+            "'Candidates')."
+        )
+        self.room_combo.currentIndexChanged.connect(self._on_mapping_changed)
+        layout.addRow("Room (optional):", self.room_combo)
         return box
 
     def _build_preview(self) -> QWidget:
@@ -236,6 +247,7 @@ class RosterImportDialog(QDialog):
         self._set_combo(self.id_combo, suggestion.candidate_id)
         self._set_combo(self.name_combo, suggestion.name)
         self._set_combo(self.attendance_combo, suggestion.attendance)
+        self._set_combo(self.room_combo, suggestion.room)
 
         if suggestion.is_ambiguous:
             named = ", ".join(
@@ -276,6 +288,7 @@ class RosterImportDialog(QDialog):
             (self.id_combo, False),
             (self.name_combo, True),
             (self.attendance_combo, True),
+            (self.room_combo, True),
         ):
             combo.blockSignals(True)
             combo.clear()
@@ -311,6 +324,7 @@ class RosterImportDialog(QDialog):
             candidate_id=int(candidate),
             name=optional(self.name_combo),
             attendance=optional(self.attendance_combo),
+            room=optional(self.room_combo),
         )
 
     def _on_mapping_changed(self) -> None:

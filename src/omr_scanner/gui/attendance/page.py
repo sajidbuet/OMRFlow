@@ -155,6 +155,8 @@ from omr_scanner.services.reconciliation_leads import (
 from omr_scanner.services.set_identity import same_set
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
+    from collections.abc import Callable
+
     from omr_scanner.domain.exam_sets import ExamSet
     from omr_scanner.domain.reconciliation import ScriptView
     from omr_scanner.domain.template import OmrTemplate
@@ -178,6 +180,7 @@ TABLE_COLUMNS: tuple[str, ...] = (
     "Status",
     "Candidate ID",
     "Name",
+    "Room",
     "Attendance",
     "Scripts",
     "Recognised ID",
@@ -186,7 +189,17 @@ TABLE_COLUMNS: tuple[str, ...] = (
 )
 
 STATUS_COLUMN = 0
-ISSUE_COLUMN = 6
+ROOM_COLUMN = 3
+ISSUE_COLUMN = 7
+
+
+def _natural_key(text: str) -> tuple[int, float, str]:
+    """Sort key: numbers numerically and before words, words case-blind."""
+    stripped = text.strip()
+    try:
+        return (0, float(stripped), "")
+    except ValueError:
+        return (1, 0.0, stripped.casefold())
 
 SET_COLUMNS: tuple[str, ...] = (
     "Set",
@@ -745,6 +758,14 @@ class AttendancePage(WorkflowPage):
         header.setSectionResizeMode(ISSUE_COLUMN, QHeaderView.ResizeMode.Stretch)
         header.setMinimumSectionSize(48)
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
+        # Sorted by OMRFlow, not by the view: the page maps a table row to
+        # ``state.entries[row]``, so the list itself is put in order. No
+        # indicator means file order; each click on a heading toggles it.
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
+        header.setToolTip("Click a column heading to sort by it; click again to reverse.")
+        header.sortIndicatorChanged.connect(self._on_sort_changed)
         self.table.itemSelectionChanged.connect(self._on_selection_changed)
         self.table.doubleClicked.connect(lambda _index: self.inspect_primary())
         layout.addWidget(self.table, stretch=1)
@@ -2071,24 +2092,68 @@ class AttendancePage(WorkflowPage):
             found.append(case)
         return found
 
+    def _on_sort_changed(self, _column: int, _order: Qt.SortOrder) -> None:
+        """Re-order the rows shown, keeping the selected one selected."""
+        if self._disposition_view() is not None:
+            selected_case = self._selected_disposition()
+            self._rebuild_disposition_table()
+            self._restore_disposition(
+                f"#scan:{selected_case.scan_id}" if selected_case else None, 0
+            )
+            return
+        selected = self._selected_entry()
+        self._rebuild_table()
+        if selected is None:
+            return
+        for row, entry in enumerate(self.state.entries):
+            if entry is selected:
+                self.table.blockSignals(True)
+                self.table.selectRow(row)
+                self.table.blockSignals(False)
+                break
+
+    def _sort_rows[T](self, rows: list[T], values: Callable[[T], tuple[str, ...]]) -> None:
+        """Order ``rows`` in place by the heading the operator chose, if any."""
+        header = self.table.horizontalHeader()
+        column = header.sortIndicatorSection()
+        if not 0 <= column < len(TABLE_COLUMNS):
+            return
+        rows.sort(
+            key=lambda item: _natural_key(values(item)[column]),
+            reverse=header.sortIndicatorOrder() is Qt.SortOrder.DescendingOrder,
+        )
+
+    def _room_for(self, candidate_id: str) -> str:
+        """The room the candidate list gives ``candidate_id``, if any."""
+        for entry in self.state.all_entries or ():
+            if entry.candidate_id == candidate_id and entry.candidate is not None:
+                return entry.candidate.room
+        return ""
+
+    def _disposition_values(self, case: RescanCase) -> tuple[str, ...]:
+        """One rejected / excluded or deferred sheet's cells."""
+        when = f"{case.rejected_at:%Y-%m-%d %H:%M}" if case.rejected_at else ""
+        return (
+            f"{case.state.marker} {case.state.label}",
+            case.identity or "(not read)",
+            "",
+            self._room_for(case.identity) if case.identity else "",
+            "",
+            case.source_name or f"scan {case.scan_id}",
+            case.recognised_candidate_id or "(not read)",
+            case.reason_label or "Decision postponed",
+            f"{case.rejected_by} {when}".strip(),
+        )
+
     def _rebuild_disposition_table(self) -> None:
         """Fill the table with rejected / excluded or deferred sheets."""
+        self._sort_rows(self.state.dispositions, self._disposition_values)
         self.table.blockSignals(True)
         self.table.clearSelection()
         self.table.setCurrentCell(-1, -1)
         self.table.setRowCount(len(self.state.dispositions))
         for row, case in enumerate(self.state.dispositions):
-            when = f"{case.rejected_at:%Y-%m-%d %H:%M}" if case.rejected_at else ""
-            values = (
-                f"{case.state.marker} {case.state.label}",
-                case.identity or "(not read)",
-                "",
-                "",
-                case.source_name or f"scan {case.scan_id}",
-                case.recognised_candidate_id or "(not read)",
-                case.reason_label or "Decision postponed",
-                f"{case.rejected_by} {when}".strip(),
-            )
+            values = self._disposition_values(case)
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 if column == STATUS_COLUMN:
@@ -2143,24 +2208,30 @@ class AttendancePage(WorkflowPage):
             return self.state.dispositions[row]
         return None
 
+    def _entry_values(self, entry: ReconciliationEntry) -> tuple[str, ...]:
+        """One reconciliation row's cells, in :data:`TABLE_COLUMNS` order."""
+        return (
+            self._status_text(entry),
+            entry.candidate_id or "(not read)",
+            entry.display_name,
+            entry.candidate.room if entry.candidate is not None else "",
+            self._attendance_text(entry),
+            self._script_text(entry),
+            self._recognised_text(entry),
+            self._issue_text(entry),
+            entry.resolution.label if entry.status.is_exception else "",
+        )
+
     def _rebuild_table(self) -> None:
         """Fill the table from :attr:`AttendancePageState.entries`."""
+        self._sort_rows(self.state.entries, self._entry_values)
         self.table.blockSignals(True)
         self.table.clearSelection()
         self.table.setCurrentCell(-1, -1)
         self.table.setRowCount(len(self.state.entries))
         for row, entry in enumerate(self.state.entries):
             colour = _status_colour(entry)
-            values = (
-                self._status_text(entry),
-                entry.candidate_id or "(not read)",
-                entry.display_name,
-                self._attendance_text(entry),
-                self._script_text(entry),
-                self._recognised_text(entry),
-                self._issue_text(entry),
-                entry.resolution.label if entry.status.is_exception else "",
-            )
+            values = self._entry_values(entry)
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 if column == STATUS_COLUMN:

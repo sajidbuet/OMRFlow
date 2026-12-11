@@ -526,3 +526,57 @@ class TestPackagedSample:
         destination = tmp_path / "deep" / "deeper" / "sample.xlsx"
         save_sample_template(destination)
         assert destination.exists()
+
+
+class TestRooms:
+    def test_a_room_column_is_suggested_and_read(self, tmp_path):
+        path = make_workbook(
+            tmp_path / "rooms.xlsx",
+            {
+                "Candidates": [
+                    ("Roll No.", "Name", "Room"),
+                    ("11000001", "CANDIDATE A", "ECE-B-06"),
+                    ("11000002", "CANDIDATE B", "ECE-B-07"),
+                ]
+            },
+        )
+        validation = read_roster(path)
+        assert validation.mapping.room == 2
+        assert [c.room for c in validation.candidates] == ["ECE-B-06", "ECE-B-07"]
+        assert validation.room_sheet == ""
+
+    def test_rooms_come_from_another_sheet_when_the_chosen_one_has_none(
+        self, tmp_path
+    ):
+        path = make_workbook(
+            tmp_path / "combined.xlsx",
+            {
+                "Rollwise(All)": [
+                    ("Sl.No.", "Roll No.", "Name", "Total", "Merit"),
+                    (1, "11000001", "CANDIDATE A", "ABS", None),
+                    (2, "11000002", "CANDIDATE B", 40, 1),
+                    (3, "11000003", "CANDIDATE C", 30, 2),
+                ],
+                "Candidates": [
+                    ("Roll No.", "Name", "Room"),
+                    ("11000001", "CANDIDATE A", "ECE-B-06"),
+                    ("11000002", "CANDIDATE B", "ME-101"),
+                ],
+            },
+        )
+        validation = read_roster(path, sheet="Rollwise(All)")
+        rooms = {c.candidate_id: c.room for c in validation.candidates}
+        assert rooms == {"11000001": "ECE-B-06", "11000002": "ME-101", "11000003": ""}
+        assert validation.room_sheet == "Candidates"
+        assert "2 with a room (from 'Candidates')" in validation.summary
+
+    def test_a_mapped_room_column_is_not_overridden(self, tmp_path):
+        path = make_workbook(
+            tmp_path / "both.xlsx",
+            {
+                "Main": [("Roll No.", "Room"), ("1001", "A-1")],
+                "Candidates": [("Roll No.", "Room"), ("1001", "Z-9")],
+            },
+        )
+        validation = read_roster(path, sheet="Main")
+        assert validation.candidates[0].room == "A-1"

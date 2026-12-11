@@ -526,6 +526,8 @@ class CandidateRecord:
         imported_attendance: What the file said.
         imported_value: The raw marks/attendance cell, kept verbatim so an
             operator can see what was actually written.
+        room: The examination room the list assigns the candidate to, or
+            ``""`` when the list names none.
     """
 
     candidate_id: str
@@ -533,6 +535,7 @@ class CandidateRecord:
     source_row: int = 0
     imported_attendance: AttendanceState = AttendanceState.UNKNOWN
     imported_value: str = ""
+    room: str = ""
 
 
 @dataclass(frozen=True, slots=True)

@@ -199,14 +199,14 @@ class TestTheStatesAreDistinguished:
         select(page, "170503")
         row = page.table.currentRow()
         assert page.table.item(row, 0).text() == "⚠ Missing script"
-        assert "no script matched" in page.table.item(row, 6).text()
+        assert "no script matched" in page.table.item(row, 7).text()
 
     def test_absent_with_a_script_is_its_own_contradiction(self, page: AttendancePage):
         assert status_of(page, "170504") is ReconciliationStatus.ABSENT_WITH_SCRIPT
         select(page, "170504")
         row = page.table.currentRow()
         assert page.table.item(row, 0).text() == "! Absent but script found"
-        assert page.table.item(row, 5).text() == "170504"
+        assert page.table.item(row, 6).text() == "170504"
 
     def test_the_problem_is_stated_in_the_detail_panel(self, page: AttendancePage):
         select(page, "170504")

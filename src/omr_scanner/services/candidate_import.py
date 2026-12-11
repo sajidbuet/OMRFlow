@@ -175,6 +175,10 @@ NAME_HEADERS: tuple[str, ...] = (
 """Column headers recognised as a candidate's name. Public for the same
 reason as :data:`ID_HEADERS`."""
 _NAME_HEADERS = NAME_HEADERS
+ROOM_HEADERS: tuple[str, ...] = (
+    "room", "room no", "room no.", "room number", "exam room", "hall", "venue",
+)
+"""Column headers recognised as a candidate's examination room."""
 _ATTENDANCE_HEADERS: tuple[str, ...] = (
     "attendance", "status", "result", "marks", "mark", "score",
     "total", "obtained", "total marks",
@@ -198,6 +202,7 @@ class ColumnMapping:
     Attributes:
         candidate_id: Required. The 0-based column index holding roll numbers.
         name: Optional column holding candidate names.
+        room: Optional column holding each candidate's examination room.
         attendance: Optional marks/attendance column. When ``None``, the roster
             says nothing about who was expected, and every candidate's
             attendance is :attr:`~omr_scanner.domain.reconciliation.AttendanceState.UNKNOWN`.
@@ -206,6 +211,7 @@ class ColumnMapping:
     candidate_id: int
     name: int | None = None
     attendance: int | None = None
+    room: int | None = None
 
     def validate(self, column_count: int) -> None:
         """Raise if any mapped index is outside the file's columns."""
@@ -213,6 +219,7 @@ class ColumnMapping:
             ("Candidate ID", self.candidate_id),
             ("Candidate Name", self.name),
             ("Marks / Attendance", self.attendance),
+            ("Room", self.room),
         ):
             if index is None:
                 continue
@@ -224,7 +231,7 @@ class ColumnMapping:
                         "Choose the column again."
                     ),
                 )
-        chosen = [i for i in (self.name, self.attendance) if i is not None]
+        chosen = [i for i in (self.name, self.attendance, self.room) if i is not None]
         if self.candidate_id in chosen:
             raise CandidateImportError(
                 "Candidate ID column reused for another field",
@@ -250,6 +257,7 @@ class MappingSuggestion:
     candidate_id: int | None = None
     name: int | None = None
     attendance: int | None = None
+    room: int | None = None
     ambiguous_candidate_id: tuple[int, ...] = ()
 
     @property
@@ -267,7 +275,10 @@ class MappingSuggestion:
         if not self.is_complete or self.candidate_id is None:
             return None
         return ColumnMapping(
-            candidate_id=self.candidate_id, name=self.name, attendance=self.attendance
+            candidate_id=self.candidate_id,
+            name=self.name,
+            attendance=self.attendance,
+            room=self.room,
         )
 
 
@@ -341,13 +352,21 @@ def suggest_mapping(headers: Sequence[str]) -> MappingSuggestion:
         exclude={*winners, *((name,) if name is not None else ())},
     )
 
+    room = _best_column(
+        headers,
+        ROOM_HEADERS,
+        exclude={*winners, *(i for i in (name, attendance) if i is not None)},
+    )
+
     if len(winners) > 1:
         return MappingSuggestion(
-            name=name, attendance=attendance, ambiguous_candidate_id=winners
+            name=name, attendance=attendance, room=room, ambiguous_candidate_id=winners
         )
     if not winners:
-        return MappingSuggestion(name=name, attendance=attendance)
-    return MappingSuggestion(candidate_id=winners[0], name=name, attendance=attendance)
+        return MappingSuggestion(name=name, attendance=attendance, room=room)
+    return MappingSuggestion(
+        candidate_id=winners[0], name=name, attendance=attendance, room=room
+    )
 
 
 def _best_column(
@@ -717,6 +736,8 @@ class RosterValidation:
             roster. Not the full path - a project database is shared, and a
             path can name a person's home directory.
         sheet: The worksheet read, or ``""``.
+        room_sheet: The *other* worksheet the rooms were read from, when the
+            one imported has no room column - ``""`` otherwise.
     """
 
     candidates: tuple[CandidateRecord, ...]
@@ -730,6 +751,7 @@ class RosterValidation:
     mapping: ColumnMapping
     source_name: str
     sheet: str = ""
+    room_sheet: str = ""
 
     @property
     def blocking_issues(self) -> tuple[RosterIssue, ...]:
@@ -757,6 +779,10 @@ class RosterValidation:
         if self.mapping.attendance is not None:
             parts.append(f"{self.expected_present} expected present")
             parts.append(f"{self.expected_absent} marked absent")
+        with_room = sum(1 for item in self.candidates if item.room)
+        if with_room:
+            source = f" (from '{self.room_sheet}')" if self.room_sheet else ""
+            parts.append(f"{with_room} with a room{source}")
         if self.blank_ids:
             parts.append(f"{self.blank_ids} with no candidate ID")
         if self.duplicate_ids:
@@ -789,8 +815,9 @@ def read_roster(
     if suffix in CSV_SUFFIXES:
         raw: list[Sequence[object]] = [list(row) for row in _csv_rows(path)]
         chosen = ""
+        names: tuple[str, ...] = ()
     else:
-        sheet_rows, chosen, _ = _sheet_rows(path, sheet)
+        sheet_rows, chosen, names = _sheet_rows(path, sheet)
         raw = list(sheet_rows)
 
     headers, data = _split_header(raw, path)
@@ -805,6 +832,11 @@ def read_roster(
     header_offset = _header_offset(raw)
     resolved = mapping or _require_mapping(headers, path)
     resolved.validate(max(len(headers), 1))
+
+    rooms: dict[str, str] = {}
+    room_sheet = ""
+    if resolved.room is None and names:
+        room_sheet, rooms = _rooms_from_other_sheets(path, chosen, names)
 
     candidates: list[CandidateRecord] = []
     issues: list[RosterIssue] = []
@@ -862,6 +894,11 @@ def read_roster(
                 source_row=source_row,
                 imported_attendance=attendance,
                 imported_value=_clean_text(raw_attendance),
+                room=(
+                    _clean_text(_cell(row, resolved.room))
+                    if resolved.room is not None
+                    else rooms.get(candidate_id, "")
+                ),
             )
         )
 
@@ -891,7 +928,41 @@ def read_roster(
         mapping=resolved,
         source_name=path.name,
         sheet=chosen,
+        room_sheet=room_sheet if rooms else "",
     )
+
+
+def _rooms_from_other_sheets(
+    path: Path, chosen: str, names: Sequence[str]
+) -> tuple[str, dict[str, str]]:
+    """Rooms by candidate ID from another worksheet that lists them.
+
+    A workbook exported for attendance often keeps its marks on one sheet and
+    the candidates, with their rooms, on another (for example ``Candidates``
+    with ``Roll No.``, ``Name`` and ``Room``). The first other sheet with an
+    unambiguous candidate-ID column *and* a room column supplies the rooms.
+    A sheet that cannot be read is skipped: rooms are for display only.
+    """
+    for name in names:
+        if name == chosen:
+            continue
+        try:
+            rows, _, _ = _sheet_rows(path, name)
+            headers, data = _split_header(rows, path)
+        except CandidateImportError:
+            continue
+        suggestion = suggest_mapping(headers)
+        if suggestion.candidate_id is None or suggestion.room is None:
+            continue
+        rooms: dict[str, str] = {}
+        for row in data:
+            candidate_id = normalise_candidate_id(_cell(row, suggestion.candidate_id))
+            room = _clean_text(_cell(row, suggestion.room))
+            if candidate_id and room:
+                rooms.setdefault(candidate_id, room)
+        if rooms:
+            return name, rooms
+    return "", {}
 
 
 def _header_offset(rows: Sequence[Sequence[object]]) -> int:
@@ -1024,6 +1095,7 @@ __all__ = [
     "CSV_SUFFIXES",
     "EXCEL_SUFFIXES",
     "PREVIEW_ROW_LIMIT",
+    "ROOM_HEADERS",
     "SUPPORTED_SUFFIXES",
     "CandidateImportError",
     "ColumnMapping",
