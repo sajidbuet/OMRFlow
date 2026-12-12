@@ -78,11 +78,14 @@ see its readiness" - which is why Validate looked necessary. Fixed too.
 
 ---
 
-## R3 · Developer tools: Generate Dataset dialog height at 768 px — Open (investigate)
+## R3 · Developer tools: Generate Dataset dialog height at 768 px — Done (feature/gui-improvements)
 
-- One full-suite run failed the test that checks this dialog fits a 768 px-high
-  screen.
-- The next run passed that test. The cause has not been investigated; it may
-  depend on timing or fonts.
-- **To do:** reproduce the failure, and make the dialog fit with a scroll area
-  or a smaller minimum height.
+- **Cause:** the test, not the dialog. This PC has a second monitor at
+  125% scaling (1536x816 logical). The test's dialog has no parent, so it
+  could open on that monitor. Qt then rescaled it from 1366x768 to 1708x842,
+  and the height check failed. Whether it failed depended on where the
+  window opened.
+- **Product checked:** opened from a window on either monitor, the dialog fits
+  (760x720 on the 100% screen, 760x693 on the 125% one).
+- **Fix:** the test places the dialog on the primary screen before showing
+  it. It now passes on both the `windows` and `offscreen` platforms.

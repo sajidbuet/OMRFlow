@@ -137,6 +137,11 @@ class TestValidation:
 
 class TestItFitsASmallLaptop:
     def test_every_new_control_scrolls_into_view_at_1366x768(self, qtbot, dialog):
+        # Opened on the primary screen: a parentless dialog may otherwise be
+        # placed on a second monitor, and a monitor with another scale factor
+        # (125% beside 100%) rescales the window - 1366x768 became 1708x842 -
+        # which says nothing about a 1366x768 laptop.
+        dialog.move(QApplication.primaryScreen().availableGeometry().topLeft())
         dialog.resize(1366, 768)
         dialog.show()
         qtbot.waitExposed(dialog)
