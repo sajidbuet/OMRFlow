@@ -67,14 +67,11 @@ see its readiness" - which is why Validate looked necessary. Fixed too.
 
 ---
 
-## R2 · Results: "click and drag zooms the sheet" — Open (needs confirmation)
+## R2 · Results: "click and drag zooms the sheet" — Done (53f490c)
 
-- `53f490c` made the mouse wheel and touchpad scroll the sheet, and moved zoom
-  to Ctrl+wheel or a pinch. This fixed the most likely cause.
-- A real mouse drag already panned before that change, so the original
-  report was never reproduced.
-- **To do:** confirm with the operator whether the original report was from a
-  mouse or a touchpad. If dragging still zooms, test that exact device.
+- `53f490c` made the wheel and touchpad scroll the sheet, and moved zoom to
+  Ctrl+wheel or a pinch.
+- Confirmed resolved by the operator on 2026-12-12.
 
 ---
 
