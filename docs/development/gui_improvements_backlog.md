@@ -96,3 +96,17 @@ see its readiness" - which is why Validate looked necessary. Fixed too.
   absent candidate.
 - Done with `gui/widgets/stamp_overlay.py`. The stamp sits over the view's
   viewport, follows the interface zoom and lets mouse clicks through.
+
+---
+
+## R5 · Two window-size tests fail when run alone — Open (investigate)
+
+- `tests/gui/test_ui_zoom.py::TestEFitting::test_the_window_can_still_fit_a_small_display[200]`
+- `tests/gui/test_results_marked_sheet.py::TestTheLargerWindow::test_double_click_pops_the_sheet_out`
+  (the larger window's viewport came out 542 px wide; the docked one was 872 px)
+- Both fail on `main` (5532c5e) and on this branch, run on their own with the
+  offscreen platform on 2026-12-12. Both passed in the full GUI run on
+  2026-12-11.
+- Likely depends on test order or the environment. Not caused by R1–R4.
+- **To do:** reproduce in a full run, then fix either the test's sizing
+  assumptions or the windows themselves.
