@@ -1041,6 +1041,24 @@ class TestMarkExpelledInView:
         assert [e.candidate_id for e in page.state.entries] == ["170504"]
         assert page._chips["expelled"].isChecked()
 
+    def test_the_show_dropdown_offers_expelled_candidates_and_search_narrows_it(
+        self, page: AttendancePage, monkeypatch
+    ):
+        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *_a: True)
+        page.status_filter.setCurrentIndex(0)
+        select(page, "170504")
+        assert page.mark_candidate_expelled() is True
+        index = page.status_filter.findText("Expelled candidates")
+        assert index >= 0
+        page.status_filter.setCurrentIndex(index)
+        assert [e.candidate_id for e in page.state.entries] == ["170504"]
+        page.search_box.setText("170504")
+        page._search_now()
+        assert [e.candidate_id for e in page.state.entries] == ["170504"]
+        page.search_box.setText("170501")
+        page._search_now()
+        assert page.state.entries == []
+
 
 class TestCandidateWasExpelledButton:
     def test_confirm_cancels_the_script_and_records_it(
