@@ -110,3 +110,32 @@ see its readiness" - which is why Validate looked necessary. Fixed too.
 - Likely depends on test order or the environment. Not caused by R1–R4.
 - **To do:** reproduce in a full run, then fix either the test's sizing
   assumptions or the windows themselves.
+
+---
+
+## R6 · A recognition worker that dies takes the whole batch down — Open
+
+- **Seen:** 2026-12-12, first 1,000-sheet real-scan trial of the Phase 10
+  campaign. Another program had used up the Windows commit limit
+  (34.7 of 41.6 GB). Workers then failed even 3–8 MB allocations, one worker
+  process ended, and `concurrent.futures.process.BrokenProcessPool` was
+  raised out of `parallel_batch._recognise_batch_in_parallel`. The
+  coordinator exited with 569 of 1,000 sheets still pending.
+- **Why it matters:** the same path runs a batch from the Scan stage. One
+  worker lost to memory pressure, or killed by antivirus, ends the whole
+  batch. It should instead mark that worker's sheet *failed* (or retry it
+  once), rebuild the pool and continue.
+- Nothing committed was lost (the restart recovered cleanly); the problem is
+  availability, not correctness.
+- **Not a GUI change.** It is listed here so it is not lost, and belongs
+  with the pipeline hardening.
+
+## Phase 10 real-scan smoke trial (2026-12-12) — for the record
+
+- 1,000 sheets per run, 8 workers, BTCL scans: R0, K01, K25, K50 and K75
+  passed all 15 assertions.
+- K99 failed only `previously_completed_jobs_rescheduled_for_recognition`.
+  At 1,000 sheets, 99% leaves 10 sheets, and the run finished before the
+  5-second sampler saw the checkpoint, so the restart had nothing to submit.
+  The harness rightly refuses that as a vacuous pass. At 100,000 sheets, 99%
+  leaves 1,000 sheets (about a minute of work).
