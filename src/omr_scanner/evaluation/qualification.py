@@ -78,6 +78,7 @@ from omr_scanner.database.models import (
     ScanJobStatus,
 )
 from omr_scanner.evaluation import stress_dataset
+from omr_scanner.evaluation.real_scan_pool import RealScanPool
 from omr_scanner.services.project_lock import LOCK_FILE_NAME
 
 _LOGGER = logging.getLogger(__name__)
@@ -132,6 +133,13 @@ for 10,000 sheets). The disk estimate is derived from this and then given a
 safety margin."""
 
 DISK_SAFETY_FACTOR = 1.35
+
+MEASURED_REAL_SHEETS_PER_SECOND = 21.1
+"""Real-scan throughput: a 400-sheet probe of 2,062 real 10 MB BTCL scans,
+16 workers, 2026-12-12, on the 32-thread development machine."""
+
+MEASURED_REAL_BYTES_PER_SHEET = 87_597_056 / 400
+"""Database growth per real-scan sheet, from the same probe."""
 """Applied to every disk estimate. A qualification that runs out of disk
 after eight hours has wasted eight hours, so the estimate errs high."""
 
@@ -195,6 +203,11 @@ class QualificationConfig:
         retain_passed_projects: Keep a K-run's project directory after it has
             passed and its evidence has been captured. Failing projects are
             always kept.
+        real_scans: A folder of **real scans** to build every run from
+            (:mod:`omr_scanner.evaluation.real_scan_pool`) instead of
+            synthetic sheets. ``None`` for the synthetic dataset. Put the
+            output directory on the same drive, so scans are hard-linked
+            rather than copied for each chunk.
     """
 
     output_dir: Path
@@ -208,6 +221,7 @@ class QualificationConfig:
     mode: Mode = "full"
     warmup_sheets: int = DEFAULT_WARMUP_SHEETS
     retain_passed_projects: bool = False
+    real_scans: Path | None = None
 
     def resolved_workers(self) -> int:
         """The worker count to use, resolved once so every run shares it."""
@@ -238,7 +252,19 @@ class QualificationConfig:
         payload["template_path"] = str(self.template_path)
         payload["checkpoints"] = list(self.checkpoints)
         payload["resolved_workers"] = self.resolved_workers()
+        payload["real_scans"] = str(self.real_scans) if self.real_scans is not None else None
         return payload
+
+    def dataset_spec(self) -> stress_dataset.StressDatasetSpec:
+        """The dataset every run of this campaign reads."""
+        pool = (
+            RealScanPool.from_directory(self.real_scans)
+            if self.real_scans is not None
+            else None
+        )
+        return stress_dataset.StressDatasetSpec(
+            seed=self.seed, sheet_count=self.sheets, real_scans=pool
+        )
 
     @classmethod
     def from_json(cls, payload: dict[str, Any]) -> QualificationConfig:
@@ -255,6 +281,7 @@ class QualificationConfig:
             mode=payload.get("mode", "full"),
             warmup_sheets=int(payload.get("warmup_sheets", DEFAULT_WARMUP_SHEETS)),
             retain_passed_projects=bool(payload.get("retain_passed_projects", False)),
+            real_scans=Path(payload["real_scans"]) if payload.get("real_scans") else None,
         )
 
 
@@ -493,7 +520,12 @@ def estimate_runtime_seconds(config: QualificationConfig) -> float:
     overnight is.
     """
     runs = len(config.run_ids())
-    processing = config.sheets * runs / MEASURED_SHEETS_PER_SECOND
+    rate = (
+        MEASURED_REAL_SHEETS_PER_SECOND
+        if config.real_scans is not None
+        else MEASURED_SHEETS_PER_SECOND
+    )
+    processing = config.sheets * runs / rate
     # Kill runs re-do the work up to the checkpoint once: a run killed at
     # 75% processes 175% of a run's sheets in total.
     redone = sum(
@@ -501,8 +533,8 @@ def estimate_runtime_seconds(config: QualificationConfig) -> float:
         for run_id in config.run_ids()
     )
     overhead_per_run = 15 * 60
-    warmup = config.warmup_sheets / MEASURED_SHEETS_PER_SECOND
-    return processing + redone / MEASURED_SHEETS_PER_SECOND + runs * overhead_per_run + warmup
+    warmup = config.warmup_sheets / rate
+    return processing + redone / rate + runs * overhead_per_run + warmup
 
 
 def estimate_disk(config: QualificationConfig) -> tuple[int, int]:
@@ -513,7 +545,12 @@ def estimate_disk(config: QualificationConfig) -> tuple[int, int]:
     campaign's high-water mark is the reference project plus one K-run plus
     the evidence - not six full projects.
     """
-    per_run = int(config.sheets * MEASURED_BYTES_PER_SHEET * DISK_SAFETY_FACTOR)
+    per_sheet = (
+        MEASURED_REAL_BYTES_PER_SHEET
+        if config.real_scans is not None
+        else MEASURED_BYTES_PER_SHEET
+    )
+    per_run = int(config.sheets * per_sheet * DISK_SAFETY_FACTOR)
     runs = len(config.run_ids())
     concurrent = runs if config.retain_passed_projects else min(runs, 2)
     evidence = 256 * 1024 * 1024
@@ -532,13 +569,13 @@ def _check_generator_reproducibility(config: QualificationConfig) -> PreflightCh
 
     try:
         template = load_template(config.template_path)
-        first = stress_dataset.StressDatasetSpec(seed=config.seed, sheet_count=config.sheets)
-        second = stress_dataset.StressDatasetSpec(seed=config.seed, sheet_count=config.sheets)
+        first = config.dataset_spec()
+        second = config.dataset_spec()
         for index in (0, config.sheets // 2, config.sheets - 1):
             left = stress_dataset.render_sheet_for_index(first, template, index)
             right = stress_dataset.render_sheet_for_index(second, template, index)
-            left_bytes = left.malformed_bytes if left.is_malformed else left.png_bytes
-            right_bytes = right.malformed_bytes if right.is_malformed else right.png_bytes
+            left_bytes = _sheet_bytes(left)
+            right_bytes = _sheet_bytes(right)
             if left_bytes != right_bytes:
                 return PreflightCheck(
                     "deterministic generator",
@@ -550,6 +587,13 @@ def _check_generator_reproducibility(config: QualificationConfig) -> PreflightCh
     return PreflightCheck(
         "deterministic generator", True, "three sample sheets reproduced byte for byte"
     )
+
+
+def _sheet_bytes(rendered: stress_dataset.RenderedStressSheet) -> bytes | None:
+    """What a rendered sheet would be on disk, for the determinism check."""
+    if rendered.real_source is not None:
+        return rendered.real_source.read_bytes()
+    return rendered.malformed_bytes if rendered.is_malformed else rendered.png_bytes
 
 
 def _leftover_worker_processes() -> list[int]:
@@ -736,6 +780,7 @@ def render_preflight_markdown(report: PreflightReport, config: QualificationConf
         "",
         f"* Runs: {', '.join(report.runs)}",
         f"* Sheets per run: {config.sheets:,}",
+        f"* Dataset: {dataset_description(config)}",
         f"* Seed: {config.seed}",
         f"* Workers: {config.resolved_workers()}",
         f"* OpenCV threads per worker: {config.opencv_threads}",
@@ -1765,6 +1810,15 @@ def _launch(
         args.append("--create")
     if force_lock:
         args.append("--force-lock")
+    if config.real_scans is not None:
+        # The chunk folders live inside the campaign directory, so the scans
+        # are hard-linked into them when both are on the same drive.
+        args += [
+            "--real-scans",
+            str(config.real_scans),
+            "--scratch-dir",
+            str(config.output_dir / "scratch"),
+        ]
 
     log_path.parent.mkdir(parents=True, exist_ok=True)
     handle = log_path.open("ab")
@@ -2271,6 +2325,16 @@ def consume_stop_request(output_dir: Path) -> bool:
     return True
 
 
+def dataset_description(config: QualificationConfig) -> str:
+    """One line naming what every run of ``config`` reads."""
+    if config.real_scans is None:
+        return "synthetic, deterministic"
+    return (
+        f"real scans from `{config.real_scans}`, reused deterministically "
+        "(1% truncated to stand for damaged files)"
+    )
+
+
 def is_release_qualification(config: QualificationConfig) -> bool:
     """Whether this campaign, if it passes, qualifies the release.
 
@@ -2586,6 +2650,7 @@ def render_summary_markdown(state: QualificationState, payload: dict[str, Any]) 
         f"* Mode: `{config.mode}`",
         f"* Runs: {', '.join(config.run_ids())}",
         f"* Sheets per run: {config.sheets:,}",
+        f"* Dataset: {dataset_description(config)}",
         f"* Seed: {config.seed}",
         f"* Workers: {config.resolved_workers()}, "
         f"{config.opencv_threads} OpenCV thread(s) each, "
@@ -2720,6 +2785,14 @@ def render_summary_markdown(state: QualificationState, payload: dict[str, Any]) 
         "  never interrupted mid-write by the OS.",
         "* Throughput on any other hardware. Every figure above is this",
         "  machine's.",
+        "* Recognition accuracy. "
+        + (
+            "The sheets are real scans, but they are reused, and no"
+            " independent ground truth was compared: the requirement is the"
+            " same decision for the same sheet in every run."
+            if config.real_scans is not None
+            else "The sheets are synthetic."
+        ),
         "* End-to-end result-workbook generation at this scale: the stress",
         "  dataset has no attendance roster, answer key or result template,",
         "  so the stored queries reporting depends on are timed instead, and",

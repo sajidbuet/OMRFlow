@@ -205,6 +205,18 @@ def build_parser() -> argparse.ArgumentParser:
             ),
         )
         sub.add_argument(
+            "--real-scans",
+            type=Path,
+            default=None,
+            help=(
+                "A folder of real scanned sheets to build every run from, "
+                "instead of synthetic sheets. Each logical sheet is one of "
+                "them, chosen deterministically; 1%% are truncated copies. Put "
+                "--output-dir on the same drive so scans are hard-linked, not "
+                "copied."
+            ),
+        )
+        sub.add_argument(
             "--retain-passed-projects",
             action="store_true",
             help=(
@@ -268,6 +280,11 @@ def _config_from(arguments: argparse.Namespace) -> qualification.QualificationCo
         mode=arguments.mode,
         warmup_sheets=arguments.warmup_sheets,
         retain_passed_projects=arguments.retain_passed_projects,
+        real_scans=(
+            arguments.real_scans.expanduser().resolve()
+            if arguments.real_scans is not None
+            else None
+        ),
     )
 
 

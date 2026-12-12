@@ -74,8 +74,10 @@ from omr_scanner.imaging.synthetic import DistortionSpec
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Mapping
+    from pathlib import Path
 
     from omr_scanner.domain.template import OmrTemplate
+    from omr_scanner.evaluation.real_scan_pool import RealScanPool
 
 STRESS_SOURCE_PREFIX = "stress:"
 """See :mod:`omr_scanner.services.scan_provenance`'s identical constant for
@@ -157,6 +159,11 @@ class StressDatasetSpec:
             :data:`DEFAULT_STRESS_DISTRIBUTION`. Need not sum to exactly
             1.0 - :meth:`kind_for_index` falls back to
             :attr:`StressCaseKind.CLEAN` for any residual probability mass.
+        real_scans: When set, every sheet is a **real scan** from this pool
+            (see :mod:`omr_scanner.evaluation.real_scan_pool`) instead of a
+            synthetic rendering: :attr:`StressCaseKind.CLEAN` for an intact
+            scan, :attr:`StressCaseKind.MALFORMED` for a truncated one, and
+            no other kind. ``distribution`` is then not used.
     """
 
     seed: int
@@ -164,6 +171,7 @@ class StressDatasetSpec:
     distribution: Mapping[StressCaseKind, float] = field(
         default_factory=lambda: dict(DEFAULT_STRESS_DISTRIBUTION)
     )
+    real_scans: RealScanPool | None = None
 
     def kind_for_index(self, index: int) -> StressCaseKind:
         """Return which case kind sheet ``index`` is, deterministically.
@@ -173,6 +181,12 @@ class StressDatasetSpec:
         ``(seed, distribution)`` pair regardless of ``sheet_count`` (adding
         more sheets to a run never reassigns an existing sheet's kind).
         """
+        if self.real_scans is not None:
+            return (
+                StressCaseKind.MALFORMED
+                if self.real_scans.is_damaged(self.seed, index)
+                else StressCaseKind.CLEAN
+            )
         draw = _seeded_rng(self.seed, index, "kind").random()
         cumulative = 0.0
         for kind, weight in self.distribution.items():
@@ -338,9 +352,10 @@ class RenderedStressSheet:
     """One sheet's rendered bytes, ready to be written to a file.
 
     Attributes:
-        case: What was planned.
+        case: What was planned; ``None`` for a real scan, which was not
+            planned but found.
         png_bytes: PNG-encoded image bytes, or ``None`` for a deliberately
-            malformed sheet.
+            malformed sheet or a real scan.
         malformed_bytes: Deliberately non-image bytes, for
             :attr:`StressCaseKind.MALFORMED` - written verbatim so
             recognition genuinely meets an undecodable file, the same
@@ -348,9 +363,13 @@ class RenderedStressSheet:
             merely claims one.
     """
 
-    case: SheetCase
+    case: SheetCase | None
     png_bytes: bytes | None
     malformed_bytes: bytes | None = None
+    real_source: Path | None = None
+    """The real scan this sheet *is*, used as it stands (linked, or copied
+    when it cannot be linked) - never re-encoded, so recognition reads the
+    scanner's own bytes."""
 
     @property
     def is_malformed(self) -> bool:
@@ -375,6 +394,16 @@ def render_sheet_for_index(
         encoder at all.
     """
     import cv2
+
+    pool = spec.real_scans
+    if pool is not None:
+        if pool.is_damaged(spec.seed, index):
+            return RenderedStressSheet(
+                case=None, png_bytes=None, malformed_bytes=pool.damaged_bytes(spec.seed, index)
+            )
+        return RenderedStressSheet(
+            case=None, png_bytes=None, real_source=pool.source_for_index(spec.seed, index)
+        )
 
     case = plan_for_index(spec, template, index)
     if case.notes == "stress:malformed":

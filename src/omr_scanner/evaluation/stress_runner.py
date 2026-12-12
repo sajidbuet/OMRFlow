@@ -70,6 +70,7 @@ pipeline" requirement are both satisfied at once:
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import tempfile
 from dataclasses import dataclass, replace
@@ -145,6 +146,15 @@ def create_stress_batch(
             "stress_source": source_label,
             "stress_seed": spec.seed,
             "stress_sheet_count": spec.sheet_count,
+            **(
+                {
+                    "stress_real_scans": str(spec.real_scans.directory),
+                    "stress_real_scan_count": len(spec.real_scans),
+                    "stress_real_scan_fingerprint": spec.real_scans.fingerprint(),
+                }
+                if spec.real_scans is not None
+                else {}
+            ),
         },
         batch_id=batch_id,
     )
@@ -174,6 +184,11 @@ def _materialize_chunk(
     for virtual_path in virtual_paths:
         _seed, index = parse_virtual_source_path(str(virtual_path))
         rendered = render_sheet_for_index(spec, template, index)
+        if rendered.real_source is not None:
+            real_path = temp_dir / f"stress_{index:07d}{rendered.real_source.suffix.lower()}"
+            _link_or_copy(rendered.real_source, real_path)
+            virtual_by_real[real_path] = virtual_path
+            continue
         real_path = temp_dir / f"stress_{index:07d}.png"
         payload = rendered.malformed_bytes if rendered.is_malformed else rendered.png_bytes
         if payload is None:  # pragma: no cover - RenderedStressSheet always sets one
@@ -181,6 +196,19 @@ def _materialize_chunk(
         real_path.write_bytes(payload)
         virtual_by_real[real_path] = virtual_path
     return _MaterializedChunk(temp_dir=temp_dir, virtual_by_real=virtual_by_real)
+
+
+def _link_or_copy(source: Path, target: Path) -> None:
+    """Make ``target`` the real scan ``source``: a hard link, else a copy.
+
+    A hard link costs nothing and leaves the scan's bytes untouched; it needs
+    ``source`` on the same volume as the scratch folder. Otherwise the scan is
+    copied, which is correct but writes the whole file again.
+    """
+    try:
+        os.link(source, target)
+    except OSError:
+        shutil.copyfile(source, target)
 
 
 def run_stress_batch(

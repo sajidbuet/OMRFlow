@@ -62,6 +62,7 @@ from omr_scanner.database.migrations import SCHEMA_VERSION
 from omr_scanner.database.models import ScanBatch
 from omr_scanner.errors import OMRScannerError
 from omr_scanner.evaluation import stress_dataset, stress_runner
+from omr_scanner.evaluation.real_scan_pool import RealScanPool
 from omr_scanner.services import (
     ProjectSession,
     batch_store,
@@ -124,6 +125,26 @@ def build_parser() -> argparse.ArgumentParser:
         "<project>/benchmarks/stress_<batch_id>.json.",
     )
     parser.add_argument("--quiet", action="store_true", help="Do not print progress lines.")
+    parser.add_argument(
+        "--real-scans",
+        type=Path,
+        default=None,
+        help=(
+            "A folder of real scans to use instead of synthetic sheets: every "
+            "sheet is one of them, chosen deterministically from the seed and "
+            "its index (see omr_scanner.evaluation.real_scan_pool)."
+        ),
+    )
+    parser.add_argument(
+        "--scratch-dir",
+        type=Path,
+        default=None,
+        help=(
+            "Where each chunk's sheets are placed while they are read. Defaults "
+            "to the system temporary folder. With --real-scans, put it on the "
+            "same drive as the scans so they are hard-linked, not copied."
+        ),
+    )
     parser.add_argument(
         "--submission-log",
         type=Path,
@@ -235,7 +256,14 @@ def _run(
             print(f"  [{issue.level.value}] {issue.code}: {issue.message}", file=sys.stderr)
         return EXIT_FAILED
 
-    spec = stress_dataset.StressDatasetSpec(seed=arguments.seed, sheet_count=arguments.sheets)
+    pool = (
+        RealScanPool.from_directory(arguments.real_scans)
+        if arguments.real_scans is not None
+        else None
+    )
+    spec = stress_dataset.StressDatasetSpec(
+        seed=arguments.seed, sheet_count=arguments.sheets, real_scans=pool
+    )
     batch_id = _find_existing_stress_batch(database, spec.seed, spec.sheet_count)
     resumed = batch_id is not None
     if batch_id is None:
@@ -294,6 +322,10 @@ def _run(
             submission_log.write("".join(f"{index}\n" for index in indexes))
             submission_log.flush()
 
+    scratch_root = arguments.scratch_dir
+    if scratch_root is not None:
+        scratch_root.mkdir(parents=True, exist_ok=True)
+
     started = time.monotonic()
     recorder_tel.start()
     try:
@@ -309,6 +341,7 @@ def _run(
             on_result=recorder_db.record,
             on_progress=_on_progress,
             on_submit=on_submit,
+            scratch_root=scratch_root,
         )
     except KeyboardInterrupt:
         cancelled["flag"] = True
