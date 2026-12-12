@@ -111,6 +111,11 @@ see its readiness" - which is why Validate looked necessary. Fixed too.
 - **To do:** reproduce in a full run, then fix either the test's sizing
   assumptions or the windows themselves.
 
+- **Also:** `test_attendance_investigation.py::TestTheDividerIsRemembered::
+  test_moving_the_divider_is_saved_and_restored_by_the_window` fails the same
+  way (0.52 saved, 0.45 expected), already at 30549d1 - before the R8
+  Attendance changes. Same family: the offscreen window's size.
+
 ## R7 · Reports: "No common candidate list" while one is imported — Done (feature/gui-improvements)
 
 - Reported 2026-12-12. The list was read only when the project opened; it is

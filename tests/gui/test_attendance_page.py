@@ -224,6 +224,7 @@ class TestImport:
             "duplicate": "Duplicates  1",
             # Sheets by disposition, counted apart from the entries.
             "rejected": "Rejected  0",
+            "expelled": "Expelled  0",
             "deferred": "Deferred  0",
         }
 
