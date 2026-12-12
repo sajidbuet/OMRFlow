@@ -85,6 +85,7 @@ from omr_scanner.gui.table_fill import bulk_fill
 from omr_scanner.gui.theme import Spacing
 from omr_scanner.gui.ui_scale import scale_layout
 from omr_scanner.gui.widgets.empty_state import EmptyStateOverlay
+from omr_scanner.gui.widgets.stamp_overlay import StampOverlay
 from omr_scanner.services import (
     batch_store,
     marked_sheet,
@@ -442,6 +443,15 @@ class ResultsPage(WorkflowPage):
         )
         self.detail_tabs.currentChanged.connect(lambda _index: self._refresh_marked_sheet())
         layout.addWidget(self.detail_tabs, stretch=1)
+
+        # An absent candidate has no answers and no sheet: both views say so
+        # in one word rather than by being empty.
+        self.absent_stamps = (
+            StampOverlay(self.detail_table.viewport(), ABSENT_STAMP, name="questionsAbsentStamp"),
+            StampOverlay(
+                self.marked_sheet.view.viewport(), ABSENT_STAMP, name="markedSheetAbsentStamp"
+            ),
+        )
 
         # The candidate's commands sit in the tab bar's corner, not on a row
         # of their own, so the sheet below keeps that height.
@@ -1517,6 +1527,9 @@ class ResultsPage(WorkflowPage):
     def _show_result(self, result: StoredResult | None) -> None:
         """Explain one candidate's mark question by question."""
         self.detail_table.setRowCount(0)
+        absent = result is not None and result.status is ResultStatus.ABSENT
+        for stamp in self.absent_stamps:
+            stamp.set_shown(absent)
         if result is None:
             self.detail_label.setText("Select a candidate to see their marks.")
             self._update_enabled()
@@ -1652,6 +1665,9 @@ class ResultsPage(WorkflowPage):
 
 RESCANS_LINK = "rescans"
 """The summary's link to the Resolve stage's *Rejected / Rescan* view."""
+
+ABSENT_STAMP = "ABSENT"
+"""Stamped across the Questions and Marked sheet views for an absent candidate."""
 
 
 def _short_rule(line: str) -> str:

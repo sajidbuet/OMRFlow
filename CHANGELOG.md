@@ -45,6 +45,9 @@ produced them, because that is how the work was sequenced and how
 
 ### Changed
 
+- **Results: an absent candidate is stamped ABSENT.** The Questions and
+  Marked sheet views show "ABSENT" in large theme-red letters instead of an
+  empty table and a blank sheet.
 - **Reports: the *Validate* button is gone; the readiness panel replaces it.**
   Validate only repeated the right-hand issue list in a dialog, sat beside
   *Select Template...* as if it checked the template alone, and said "no

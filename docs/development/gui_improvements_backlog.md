@@ -86,3 +86,13 @@ see its readiness" - which is why Validate looked necessary. Fixed too.
   (760x720 on the 100% screen, 760x693 on the 125% one).
 - **Fix:** the test places the dialog on the primary screen before showing
   it. It now passes on both the `windows` and `offscreen` platforms.
+
+---
+
+## R4 · Results: stamp absent candidates — Done (feature/gui-improvements)
+
+- Requested on 2026-12-12: show "ABSENT" in large theme-red letters
+  (`Color.STATUS_ERROR`, #AC1F24) on the Questions and Marked sheet views of an
+  absent candidate.
+- Done with `gui/widgets/stamp_overlay.py`. The stamp sits over the view's
+  viewport, follows the interface zoom and lets mouse clicks through.

@@ -18,6 +18,7 @@ from tests.gui import test_scoring_pages as scoring_pages
 
 from omr_scanner.domain.scoring import QuestionOutcome
 from omr_scanner.gui.results.marked_sheet import annotate_job, render_marked_sheet
+from omr_scanner.gui.theme import Color
 from omr_scanner.services import scan_lifecycle
 
 if TYPE_CHECKING:
@@ -106,6 +107,23 @@ class TestTheMarkedSheetTab:
         assert scored.marked_sheet.image is None
         assert "Absent" in scored.marked_sheet.status_label.text()
         assert not scored.marked_sheet.export_button.isEnabled()
+
+    def test_an_absent_candidate_is_stamped_absent_in_red(
+        self, qtbot, scored: ResultsPage
+    ):
+        questions, sheet = scored.absent_stamps
+        select(scored, "10003")
+        assert not questions.isHidden() and questions.text() == "ABSENT"
+        assert Color.STATUS_ERROR in questions.styleSheet()
+        assert questions.font().pointSizeF() > scored.detail_label.font().pointSizeF() * 2
+        open_sheet_tab(qtbot, scored)
+        assert not sheet.isHidden() and sheet.text() == "ABSENT"
+        assert sheet.geometry() == scored.marked_sheet.view.viewport().rect()
+
+    def test_a_present_candidate_is_not_stamped(self, qtbot, scored: ResultsPage):
+        select(scored, "10003")
+        select(scored, "10001")
+        assert all(stamp.isHidden() for stamp in scored.absent_stamps)
 
     @pytest.mark.parametrize("suffix", [".png", ".jpg"])
     def test_export_image(self, qtbot, scored: ResultsPage, tmp_path: Path, suffix: str):
