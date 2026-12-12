@@ -729,9 +729,15 @@ class AttendancePage(WorkflowPage):
         """The counts, as chips that filter the table, and one line of verdict."""
         bar = QWidget()
         bar.setObjectName("reconciliationSummaryBox")
-        layout = QHBoxLayout(bar)
+        # The verdict goes under the chips: beside eight of them it was
+        # squeezed to a narrow, tall column that took the table's height.
+        outer = QVBoxLayout(bar)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scale_layout(outer, spacing=Spacing.XS)
+        layout = QHBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
         scale_layout(layout, spacing=Spacing.XS)
+        outer.addLayout(layout)
         for key, label, tooltip in (
             ("matched", "Matched", "Expected present, exactly one script."),
             ("missing", "Missing script", "Expected present, no script found."),
@@ -759,7 +765,7 @@ class AttendancePage(WorkflowPage):
                 "Expelled",
                 "Candidates recorded as expelled (students, not sheets). Their "
                 "scripts are cancelled and the results show EXPELLED instead of "
-                "a mark. Record one with Mark Expelled... below the table.",
+                "a mark. Record one with Mark Expelled... above the table.",
             ),
             (
                 "deferred",
@@ -781,7 +787,8 @@ class AttendancePage(WorkflowPage):
         self.summary_label.setObjectName("reconciliationSummaryLabel")
         self.summary_label.setTextFormat(Qt.TextFormat.RichText)
         self.summary_label.setWordWrap(True)
-        layout.addWidget(self.summary_label, stretch=1)
+        layout.addStretch(1)
+        outer.addWidget(self.summary_label)
         return bar
 
     def _build_table_panel(self) -> QWidget:
@@ -824,6 +831,20 @@ class AttendancePage(WorkflowPage):
         self.search_box.textChanged.connect(lambda _text: self._search_timer.start())
         self.search_box.returnPressed.connect(self._search_now)
         filters.addWidget(self.search_box, stretch=3)
+        # Here, always in view: the same command lower in the detail panel
+        # ("Candidate was expelled") sits below the scan and was not found.
+        self.mark_expelled_button = QPushButton(MARK_EXPELLED_TEXT)
+        self.mark_expelled_button.setObjectName("markExpelledButton")
+        self.mark_expelled_button.setToolTip(
+            "Record a candidate as expelled: the selected one, or - with none "
+            "selected - any candidate by Student ID. Every script of theirs is "
+            "cancelled (a sheet rejected for a rescan is taken back first), the "
+            "results show EXPELLED instead of a mark, and the Expelled count "
+            "above goes up. You are asked to confirm."
+        )
+        self.mark_expelled_button.clicked.connect(self.mark_expelled_by_id)
+        filters.addWidget(self.mark_expelled_button)
+        scale_widget(self.mark_expelled_button, minimum_height=MIN_TARGET_SIZE)
         layout.addLayout(filters)
 
         self.table = QTableWidget(0, len(TABLE_COLUMNS))
@@ -865,19 +886,6 @@ class AttendancePage(WorkflowPage):
         self.table_count_label.setTextFormat(Qt.TextFormat.RichText)
         self.table_count_label.setWordWrap(True)
         footer.addWidget(self.table_count_label, stretch=1)
-        # Here, always in view: the same command lower in the detail panel
-        # ("Candidate was expelled") sits below the scan and was not found.
-        self.mark_expelled_button = QPushButton(MARK_EXPELLED_TEXT)
-        self.mark_expelled_button.setObjectName("markExpelledButton")
-        self.mark_expelled_button.setToolTip(
-            "Record a candidate as expelled: the selected one, or - with none "
-            "selected - any candidate by Student ID. Every script of theirs is "
-            "cancelled (a sheet rejected for a rescan is taken back first), the "
-            "results show EXPELLED instead of a mark, and the Expelled count "
-            "above goes up. You are asked to confirm."
-        )
-        self.mark_expelled_button.clicked.connect(self.mark_expelled_by_id)
-        footer.addWidget(self.mark_expelled_button)
         self.previous_unresolved_button = QPushButton("Previous unresolved")
         self.previous_unresolved_button.setObjectName("previousUnresolvedEntryButton")
         self.previous_unresolved_button.setToolTip(
@@ -901,7 +909,6 @@ class AttendancePage(WorkflowPage):
         self.export_view_button.clicked.connect(self.prompt_export_view)
         footer.addWidget(self.export_view_button)
         for button in (
-            self.mark_expelled_button,
             self.previous_unresolved_button,
             self.next_unresolved_button,
             self.export_view_button,

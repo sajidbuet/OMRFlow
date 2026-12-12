@@ -75,7 +75,7 @@ produced them, because that is how the work was sequenced and how
 
 - **Attendance: Mark Expelled... under the table, and an Expelled count.** The
   expel command was only in the detail panel, below the scan, and was hard to
-  find. It is now beside *Previous unresolved*, always in view. With a
+  find. It is now beside the search box, always in view. With a
   candidate selected it expels that one; with none selected it asks for a
   Student ID, so any candidate on the list can be expelled - also one not
   shown under *Exceptions only*. A red **Expelled** chip beside *Rejected*

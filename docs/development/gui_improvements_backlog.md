@@ -118,7 +118,7 @@ see its readiness" - which is why Validate looked necessary. Fixed too.
 
 ## R8 · Attendance: expel hard to find; no expelled count — Done (feature/gui-improvements)
 
-- Reported 2026-12-12 (urgent). *Mark Expelled...* now sits under the table;
+- Reported 2026-12-12 (urgent). *Mark Expelled...* now sits beside the search box;
   an *Expelled* chip beside *Rejected* counts expelled students and lists
   them when clicked.
 
