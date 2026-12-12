@@ -95,10 +95,17 @@ A Set with no template is refused generation by name
 falls back to another Set's workbook, to the most recently used one, or to a
 generic sheet.
 
-## 4. Validating and previewing
+## 4. Readiness and previewing
 
-**Validate** runs every readiness check (§8) and shows every issue at once -
-never one dialog at a time. **Preview** generates a draft workbook where every
+The panel beside the set table **is** the readiness check (§8): it is always
+current for the selected set, with no button to press. Its first line is the
+verdict - *Ready for final export*, *Can be exported only as INCOMPLETE*
+(only rescans or deferred sheets remain), *Ready once the scan session
+closes*, or *Not ready for final export* - and below it every issue is listed
+at once, blocking ones first, each with its **Effect** (Blocks export /
+Incomplete / Session open / Warning) and where it is **fixed**. Double-click
+an issue to go to that stage. (Earlier versions had a *Validate* button that
+showed the same list in a dialog.) **Preview** generates a draft workbook where every
 issue is a warning rather than a block, so an operator can see what a
 candidate row will look like while still fixing what needs fixing. The draft
 (`…_Preview_<date-time>.xlsx`) is written to a temporary folder

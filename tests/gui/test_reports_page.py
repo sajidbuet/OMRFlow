@@ -18,15 +18,29 @@ from typing import TYPE_CHECKING
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QMessageBox, QPushButton
 from tests.conftest import build_answer_sheet_template
 from tests.report_fixtures import build_result_template
 
 from omr_scanner.database.models import BatchScan, ScanBatch
 from omr_scanner.domain.reconciliation import AttendanceState, CandidateRecord
+from omr_scanner.domain.reporting import (
+    ReadinessIssue,
+    ReadinessIssueKind,
+    ReadinessReport,
+)
 from omr_scanner.gui.pages import WORKFLOW_PAGES
 from omr_scanner.gui.reports.layout_dialog import ReportLayoutDialog
-from omr_scanner.gui.reports.page import ReportsPage
+from omr_scanner.gui.reports.page import (
+    BLOCKS_EXPORT,
+    EXPORT_AS_INCOMPLETE,
+    FIX_LOCATIONS,
+    WARNING_ONLY,
+    ReportsPage,
+    _issue_order,
+    issue_effect,
+    readiness_verdict,
+)
 from omr_scanner.gui.reports.template_dialog import TemplateMappingDialog
 from omr_scanner.services import (
     batch_store,
@@ -208,7 +222,7 @@ class TestOpeningResultManagement:
         self, reports_page: ReportsPage
     ):
         for name in (
-            "selectTemplateButton", "validateTemplateButton", "reportLayoutButton",
+            "selectTemplateButton", "reportLayoutButton",
             "previewResultButton", "generateXlsxButton", "generatePdfButton",
             "generateAllSetsButton", "reportsSetTable",
         ):
@@ -230,18 +244,16 @@ class TestTemplateAssociation:
         assert overview.template is not None
         assert overview.template.set_code == "A"
 
-    def test_validate_reports_no_issues_once_ready(
-        self, reports_page: ReportsPage, result_template_path: Path, monkeypatch
+    def test_the_panel_says_ready_once_a_template_is_associated(
+        self, reports_page: ReportsPage, result_template_path: Path
     ):
         reports_page.set_table.selectRow(0)
         associate(reports_page, "A", result_template_path)
-        shown = []
-        monkeypatch.setattr(
-            QMessageBox, "information",
-            lambda *a: shown.append(a[2]) if len(a) > 2 else shown.append(""),
-        )
-        reports_page.validate_selected()
-        assert shown and "no outstanding issues" in shown[0]
+        reports_page.set_table.selectRow(0)
+        reports_page._show_detail(reports_page.selected_overview())
+        verdict = reports_page.readiness_label.text()
+        assert "Ready for final export" in verdict
+        assert "Not ready" not in verdict
 
     def test_a_column_mapping_dialog_can_be_driven_headlessly(
         self, qtbot, result_template_path: Path
@@ -839,3 +851,87 @@ class TestCrossStageWiring:
 
         assert reports.state.sets[0].key_revision != before
         window.close()
+
+
+# ----------------------------------------------------------------------
+class TestExportReadinessPanel:
+    """The readiness check is always on screen; there is no Validate button."""
+
+    def test_there_is_no_validate_button(self, reports_page: ReportsPage):
+        assert not hasattr(reports_page, "validate_button")
+        assert reports_page.findChild(QPushButton, "validateTemplateButton") is None
+
+    def test_blocking_issues_come_first_and_say_what_they_do(self):
+        report = ReadinessReport(
+            set_code="A",
+            issues=(
+                ReadinessIssue(ReadinessIssueKind.RANK_MISMATCH, "rank", blocking=False),
+                ReadinessIssue(ReadinessIssueKind.RESCAN_OUTSTANDING, "rescan"),
+                ReadinessIssue(ReadinessIssueKind.NO_VERIFIED_KEY, "key"),
+            ),
+        )
+        ordered = sorted(report.issues, key=_issue_order)
+        assert [issue_effect(item) for item in ordered] == [
+            BLOCKS_EXPORT, EXPORT_AS_INCOMPLETE, WARNING_ONLY,
+        ]
+        verdict = readiness_verdict(report)
+        assert "Not ready for final export" in verdict and "1 issue(s)" in verdict
+
+    def test_warnings_alone_do_not_make_a_set_unready(self):
+        report = ReadinessReport(
+            set_code="A",
+            issues=(ReadinessIssue(ReadinessIssueKind.RANK_MISMATCH, "r", blocking=False),),
+        )
+        verdict = readiness_verdict(report)
+        assert "Ready for final export" in verdict
+        assert "1 warning(s)" in verdict
+
+    def test_only_rescans_mean_an_incomplete_export(self):
+        report = ReadinessReport(
+            set_code="A",
+            issues=(ReadinessIssue(ReadinessIssueKind.RESCAN_OUTSTANDING, "r"),),
+        )
+        assert "INCOMPLETE" in readiness_verdict(report)
+
+    def test_an_open_session_alone_is_closed_by_generating(self):
+        report = ReadinessReport(
+            set_code="A",
+            issues=(ReadinessIssue(ReadinessIssueKind.SESSION_OPEN, "open"),),
+        )
+        assert "Ready once the scan session closes" in readiness_verdict(report)
+
+    def test_every_issue_kind_says_where_it_is_fixed(self):
+        assert set(ReadinessIssueKind) <= set(FIX_LOCATIONS)
+
+    def test_double_clicking_an_issue_goes_where_it_is_fixed(
+        self, reports_page: ReportsPage, monkeypatch
+    ):
+        visited: list[str] = []
+
+        class _Window:
+            def show_page(self, key: str) -> bool:
+                visited.append(key)
+                return True
+
+            def review_rescans(self, batch_id: str) -> bool:
+                visited.append("rescans")
+                return True
+
+        monkeypatch.setattr(reports_page, "window", lambda: _Window())
+        reports_page.state.batch_id = reports_page.state.batch_id or "batch"
+        reports_page._shown_issues = [
+            ReadinessIssue(ReadinessIssueKind.NO_VERIFIED_KEY, "key"),
+            ReadinessIssue(ReadinessIssueKind.RESCAN_OUTSTANDING, "rescan"),
+            ReadinessIssue(ReadinessIssueKind.NO_TEMPLATE, "template"),
+        ]
+        assert reports_page._on_issue_activated(0)
+        assert reports_page._on_issue_activated(1)
+        assert not reports_page._on_issue_activated(2)  # fixed on this page
+        assert visited == ["answer_key", "rescans"]
+
+    def test_selecting_a_set_shows_its_readiness(self, reports_page: ReportsPage):
+        reports_page.set_table.clearSelection()
+        reports_page._show_detail(None)
+        assert "Select a set" in reports_page.detail_label.text()
+        reports_page.set_table.selectRow(0)
+        assert "Set A" in reports_page.detail_label.text()

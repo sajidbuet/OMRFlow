@@ -45,6 +45,13 @@ produced them, because that is how the work was sequenced and how
 
 ### Changed
 
+- **Reports: the *Validate* button is gone; the readiness panel replaces it.**
+  Validate only repeated the right-hand issue list in a dialog, sat beside
+  *Select Template...* as if it checked the template alone, and said "no
+  outstanding issues" while warnings were listed. The panel now opens with a
+  verdict (*Ready for final export*, *only as INCOMPLETE*, *ready once the
+  session closes*, or *Not ready*), lists blocking issues first with an
+  **Effect** and a **Fix on** column, and a double-click goes to that stage.
 - **Results tab rearranged.** The scoring rules, the three scoring buttons,
   the summary and the table sit on the left; the selected candidate - marks,
   questions and marked sheet - has the full height on the right (the sheet

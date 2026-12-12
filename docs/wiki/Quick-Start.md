@@ -181,8 +181,9 @@ Ranking uses standard competition ranking, so `90, 88, 88, 85` gives ranks
 1. Go to the **Reports** stage.
 2. The set's attendance workbook is normally already bound as its result
    template. **Select Template…** if you need a different one.
-3. **Validate** checks the template against the roster and reports what is
-   missing.
+3. The panel on the right says whether the set is **ready for final
+   export** and lists what is missing; double-click an issue to go to where
+   it is fixed.
 4. **Preview** shows what will be written.
 5. **Generate XLSX** writes the workbook — a roll-wise sheet built on your
    own template, a merit-wise sheet with absentees removed and the rest

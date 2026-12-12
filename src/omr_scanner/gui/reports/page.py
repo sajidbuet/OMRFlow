@@ -1,12 +1,12 @@
 """Result Management: per-set templates, readiness, and report generation.
 
     ┌───────────────────────────────────────────────────────────────┐
-    │ Select/Change Template · Validate · Layout... · Preview        │
+    │ Select/Change Template · Layout... · Preview                   │
     │ Generate XLSX · Generate PDF (Rollwise/Meritwise) · Generate All│
     ├───────────────────────────────┬────────────────────────────────┤
-    │ set table                     │ readiness / last-generated      │
-    │ (Set, candidates, key,        │ detail for the selected set     │
-    │  template, status)            │                                  │
+    │ set table                     │ export readiness of the         │
+    │ (Set, candidates, key,        │ selected set: one verdict line, │
+    │  template, status)            │ then every issue, blocking first│
     └───────────────────────────────┴────────────────────────────────┘
 
 Three rules the page is arranged around, matching Phase 8's Results page:
@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
@@ -71,7 +71,7 @@ from omr_scanner.services import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from omr_scanner.domain.reporting import ReadinessReport
+    from omr_scanner.domain.reporting import ReadinessIssue, ReadinessReport
     from omr_scanner.domain.template import OmrTemplate
     from omr_scanner.gui.pages.catalog import WorkflowPageSpec
     from omr_scanner.reporting.excel import LayoutSettings
@@ -96,6 +96,147 @@ NO_SETS_TEXT = (
 
 NO_ATTENDANCE_STATUS = "No attendance file"
 NO_TEMPLATE_STATUS = "No result template"
+
+# ----------------------------------------------------------------------
+# Export readiness, shown permanently beside the set table
+# ----------------------------------------------------------------------
+ISSUE_COLUMNS: tuple[str, ...] = ("Effect", "Issue", "Fix on")
+
+BLOCKS_EXPORT = "Blocks export"
+EXPORT_AS_INCOMPLETE = "Incomplete"
+CLOSES_ON_EXPORT = "Session open"
+WARNING_ONLY = "Warning"
+
+BLOCKED_COLOUR = "#a4262c"
+CAUTION_COLOUR = "#8a5a00"
+READY_COLOUR = "#1b7f3b"
+
+EFFECT_COLOURS: dict[str, str] = {
+    BLOCKS_EXPORT: BLOCKED_COLOUR,
+    EXPORT_AS_INCOMPLETE: CAUTION_COLOUR,
+    CLOSES_ON_EXPORT: CAUTION_COLOUR,
+    WARNING_ONLY: CAUTION_COLOUR,
+}
+EFFECT_HELP: dict[str, str] = {
+    BLOCKS_EXPORT: "Final export is refused until this is fixed. Preview still works.",
+    EXPORT_AS_INCOMPLETE: (
+        "Final export is possible, but only after you confirm "
+        "'Export incomplete results'; the workbook is then marked INCOMPLETE."
+    ),
+    CLOSES_ON_EXPORT: (
+        "Final export offers to close the scan session first; nothing else is needed."
+    ),
+    WARNING_ONLY: "Worth checking, but it does not stop final export.",
+}
+ISSUES_TABLE_HELP = (
+    "Everything that affects this set's final export, blocking issues first. "
+    "Double-click an issue to go to where it is fixed."
+)
+
+RESCANS_DESTINATION = "resolve:rescans"
+RESOLVE_DESTINATION = "resolve:batch"
+
+
+@dataclass(frozen=True, slots=True)
+class FixLocation:
+    """Where a readiness issue is usually fixed."""
+
+    label: str
+    stage: str | None
+    """A stage key for ``show_page``, one of the two Resolve destinations,
+    or ``None`` when it is fixed on this page (nothing to go to)."""
+    help: str = ""
+
+
+_HERE_TEMPLATE = FixLocation(
+    "This page", None, "Use Select Template... for the selected set."
+)
+_ATTENDANCE = FixLocation(
+    "Attendance", "attendance", "Double-click to open the Attendance stage."
+)
+_RESULTS = FixLocation(
+    "Results", "results", "Double-click to open Results, then score or recalculate."
+)
+FIX_LOCATIONS: dict[ReadinessIssueKind | None, FixLocation] = {
+    ReadinessIssueKind.NO_TEMPLATE: _HERE_TEMPLATE,
+    ReadinessIssueKind.TEMPLATE_UNREADABLE: _HERE_TEMPLATE,
+    ReadinessIssueKind.TEMPLATE_MAPPING_AMBIGUOUS: _HERE_TEMPLATE,
+    ReadinessIssueKind.DUPLICATE_ROLL_IN_TEMPLATE: _HERE_TEMPLATE,
+    ReadinessIssueKind.RANK_MISMATCH: FixLocation(
+        "This page", None, "Check Report Layout... and the template's rank column."
+    ),
+    ReadinessIssueKind.NO_VERIFIED_KEY: FixLocation(
+        "Answer Key", "answer_key", "Double-click to open the Answer Key stage."
+    ),
+    ReadinessIssueKind.SESSION_OPEN: FixLocation(
+        "Generate", None, "Generating a final export offers to close the session."
+    ),
+    ReadinessIssueKind.SCORING_INCOMPLETE: _RESULTS,
+    ReadinessIssueKind.STALE_RESULT: _RESULTS,
+    ReadinessIssueKind.PRESENT_WITHOUT_SCORE: _RESULTS,
+    ReadinessIssueKind.RECONCILIATION_INCOMPLETE: _ATTENDANCE,
+    ReadinessIssueKind.CANDIDATE_NOT_IN_PROJECT: _ATTENDANCE,
+    ReadinessIssueKind.CANDIDATE_MISSING_FROM_TEMPLATE: _ATTENDANCE,
+    ReadinessIssueKind.DUPLICATE_REGISTERED_CANDIDATE: _ATTENDANCE,
+    ReadinessIssueKind.ABSENTEE_STATUS_MISMATCH: _ATTENDANCE,
+    ReadinessIssueKind.ABSENT_WITH_UNRESOLVED_SCRIPT: _ATTENDANCE,
+    ReadinessIssueKind.UNRESOLVED_EXCEPTION: _ATTENDANCE,
+    ReadinessIssueKind.SHEET_DEFERRED: _ATTENDANCE,
+    ReadinessIssueKind.SET_MISMATCH: FixLocation(
+        "Resolve", RESOLVE_DESTINATION, "Double-click to review the set codes on Resolve."
+    ),
+    ReadinessIssueKind.RESCAN_OUTSTANDING: FixLocation(
+        "Resolve - Rescans", RESCANS_DESTINATION,
+        "Double-click to settle it: link the rescan, undo the reject, "
+        "or mark No Rescan Coming.",
+    ),
+}
+
+
+def issue_effect(issue: ReadinessIssue) -> str:
+    """What ``issue`` does to a final export, as the table's *Effect* cell."""
+    if not issue.blocking:
+        return WARNING_ONLY
+    if issue.kind is ReadinessIssueKind.SESSION_OPEN:
+        return CLOSES_ON_EXPORT
+    if issue.kind.is_acknowledgeable:
+        return EXPORT_AS_INCOMPLETE
+    return BLOCKS_EXPORT
+
+
+_EFFECT_ORDER = (BLOCKS_EXPORT, EXPORT_AS_INCOMPLETE, CLOSES_ON_EXPORT, WARNING_ONLY)
+
+
+def _issue_order(issue: ReadinessIssue) -> int:
+    return _EFFECT_ORDER.index(issue_effect(issue))
+
+
+def readiness_verdict(report: ReadinessReport) -> str:
+    """One line saying whether the set can be finally exported, and what stops it."""
+    effects = [issue_effect(issue) for issue in report.issues]
+    hard = effects.count(BLOCKS_EXPORT)
+    incomplete = effects.count(EXPORT_AS_INCOMPLETE)
+    session_open = CLOSES_ON_EXPORT in effects
+    warnings = effects.count(WARNING_ONLY)
+    warned = f" · {warnings} warning(s) below do not block it." if warnings else ""
+    if hard:
+        return (
+            f"<span style='color:{BLOCKED_COLOUR}'><b>Not ready for final export:</b> "
+            f"{hard} issue(s) must be fixed first.</span> Preview still works. "
+            "Double-click an issue to go to where it is fixed."
+        )
+    if incomplete:
+        return (
+            f"<span style='color:{CAUTION_COLOUR}'><b>Can be exported only as "
+            f"INCOMPLETE:</b> {incomplete} sheet issue(s) remain.</span> Settle them, "
+            "or confirm <i>Export incomplete results</i> when generating." + warned
+        )
+    if session_open:
+        return (
+            f"<span style='color:{CAUTION_COLOUR}'><b>Ready once the scan session "
+            "closes.</b></span> Generating a final export offers to close it." + warned
+        )
+    return f"<span style='color:{READY_COLOUR}'><b>Ready for final export.</b></span>" + warned
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +367,8 @@ class ReportsPage(WorkflowPage):
         self._worker: ReportGenerationWorker | None = None
         self._workers: list[ReportGenerationWorker] = []
         self._closing = False
+        # The selected set's readiness issues, in the order the table shows them.
+        self._shown_issues: list[ReadinessIssue] = []
         # Earlier exports the operator chose to replace, per set code; removed
         # once that set's new outputs exist (see _on_generated).
         self._pending_replace: dict[str, tuple[Path, ...]] = {}
@@ -282,14 +425,6 @@ class ReportsPage(WorkflowPage):
         )
         self.select_template_button.clicked.connect(self.prompt_select_template)
         layout.addWidget(self.select_template_button)
-
-        self.validate_button = QPushButton(load_icon("list-checks"), "Validate")
-        self.validate_button.setObjectName("validateTemplateButton")
-        self.validate_button.setToolTip(
-            "List everything that would stop the selected set's report from being exported."
-        )
-        self.validate_button.clicked.connect(self.validate_selected)
-        layout.addWidget(self.validate_button)
 
         self.layout_button = QPushButton(load_icon("pencil"), "Report Layout...")
         self.layout_button.setObjectName("reportLayoutButton")
@@ -366,7 +501,7 @@ class ReportsPage(WorkflowPage):
             QHeaderView.ResizeMode.ResizeToContents
         )
         self.set_table.horizontalHeader().setStretchLastSection(True)
-        self.set_table.itemSelectionChanged.connect(self._update_enabled)
+        self.set_table.itemSelectionChanged.connect(self._on_set_selected)
         layout.addWidget(self.set_table, stretch=1)
         return panel
 
@@ -382,12 +517,26 @@ class ReportsPage(WorkflowPage):
         self.detail_label.setTextFormat(Qt.TextFormat.RichText)
         layout.addWidget(self.detail_label)
 
-        self.issues_table = QTableWidget(0, 1)
+        self.readiness_label = QLabel("")
+        self.readiness_label.setObjectName("reportsReadinessLabel")
+        self.readiness_label.setWordWrap(True)
+        self.readiness_label.setTextFormat(Qt.TextFormat.RichText)
+        self.readiness_label.setVisible(False)
+        layout.addWidget(self.readiness_label)
+
+        self.issues_table = QTableWidget(0, len(ISSUE_COLUMNS))
         self.issues_table.setObjectName("reportsIssuesTable")
-        self.issues_table.setHorizontalHeaderLabels(["Issue"])
+        self.issues_table.setHorizontalHeaderLabels(list(ISSUE_COLUMNS))
         self.issues_table.verticalHeader().setVisible(False)
         self.issues_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.issues_table.horizontalHeader().setStretchLastSection(True)
+        self.issues_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.issues_table.setWordWrap(True)
+        header = self.issues_table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.issues_table.setToolTip(ISSUES_TABLE_HELP)
+        self.issues_table.cellDoubleClicked.connect(self._on_issue_activated)
         layout.addWidget(self.issues_table, stretch=1)
         return panel
 
@@ -766,6 +915,10 @@ class ReportsPage(WorkflowPage):
                     return
         self._show_detail(None)
 
+    def _on_set_selected(self) -> None:
+        """Show the newly selected set's readiness (which also updates the buttons)."""
+        self._show_detail(self.selected_overview())
+
     def selected_overview(self) -> SetRow | None:
         """The set the table has selected, if any."""
         row = self.set_table.currentRow()
@@ -857,29 +1010,6 @@ class ReportsPage(WorkflowPage):
         self.refresh_table()
         return True
 
-    def validate_selected(self) -> None:
-        """Show every readiness issue for the selected set."""
-        row = self.selected_overview()
-        set_code = row.set_code if row is not None else None
-        if row is not None and row.blocker:
-            QMessageBox.warning(self, f"Cannot export Set {set_code}", row.blocker)
-            return
-        report = self._readiness_for(row, for_final_export=True)
-        if report is None:
-            return
-        if report.is_ready:
-            QMessageBox.information(
-                self, "Ready to export", f"Set {set_code} has no outstanding issues."
-            )
-            return
-        shown = report.describe()[:20]
-        more = "" if len(report.issues) <= 20 else f"\n...and {len(report.issues) - 20} more."
-        QMessageBox.warning(
-            self, f"Cannot export Set {set_code}",
-            f"{len(report.issues)} issue(s) require attention:\n\n• "
-            + "\n• ".join(shown) + more,
-        )
-
     def configure_layout(self) -> bool:
         """Edit the project (or per-set) layout configuration.
 
@@ -942,6 +1072,8 @@ class ReportsPage(WorkflowPage):
 
     def _show_detail(self, overview: SetRow | None) -> None:
         self.issues_table.setRowCount(0)
+        self._shown_issues = []
+        self._set_readiness_text("")
         if overview is None:
             self.detail_label.setText(
                 NO_SETS_TEXT
@@ -963,20 +1095,66 @@ class ReportsPage(WorkflowPage):
 
         if overview.blocker:
             # §15: the reason is the whole detail for a set that cannot run.
-            self.issues_table.setRowCount(1)
-            self.issues_table.setItem(0, 0, QTableWidgetItem(overview.blocker))
+            self._set_readiness_text(
+                f"<span style='color:{BLOCKED_COLOUR}'><b>Cannot be exported yet.</b></span>"
+            )
+            self._fill_issue_rows([(BLOCKS_EXPORT, overview.blocker, None)])
             self._update_enabled()
             return
 
         report = self._readiness_for(overview, for_final_export=True)
         if report is not None:
-            self.issues_table.setRowCount(len(report.issues))
-            for row, issue in enumerate(report.issues):
-                item = QTableWidgetItem(issue.message)
-                if not issue.blocking:
-                    item.setToolTip("Warning only - does not block export.")
-                self.issues_table.setItem(row, 0, item)
+            self._set_readiness_text(readiness_verdict(report))
+            ordered = sorted(report.issues, key=_issue_order)
+            self._shown_issues = ordered
+            self._fill_issue_rows(
+                [(issue_effect(issue), issue.message, issue.kind) for issue in ordered]
+            )
         self._update_enabled()
+
+    def _set_readiness_text(self, text: str) -> None:
+        self.readiness_label.setText(text)
+        self.readiness_label.setVisible(bool(text))
+
+    def _fill_issue_rows(
+        self, rows: list[tuple[str, str, ReadinessIssueKind | None]]
+    ) -> None:
+        self.issues_table.setRowCount(len(rows))
+        for index, (effect, message, kind) in enumerate(rows):
+            where = FIX_LOCATIONS.get(kind) if kind is not None else None
+            cells = (effect, message, where.label if where is not None else "")
+            for column, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                item.setToolTip(
+                    message if column == 1
+                    else EFFECT_HELP.get(effect, "") if column == 0
+                    else (where.help if where is not None else "")
+                )
+                if column == 0:
+                    item.setForeground(QColor(EFFECT_COLOURS.get(effect, BLOCKED_COLOUR)))
+                self.issues_table.setItem(index, column, item)
+        self.issues_table.resizeRowsToContents()
+
+    def _on_issue_activated(self, row: int, _column: int = 0) -> bool:
+        """Go to where the issue in ``row`` is fixed. Returns whether it went."""
+        if not 0 <= row < len(self._shown_issues):
+            return False
+        where = FIX_LOCATIONS.get(self._shown_issues[row].kind)
+        if where is None or where.stage is None:
+            return False
+        window = self.window()
+        batch_id = self.state.batch_id
+        if where.stage == RESCANS_DESTINATION:
+            if batch_id and hasattr(window, "review_rescans"):
+                return bool(window.review_rescans(batch_id))
+            return False
+        if where.stage == RESOLVE_DESTINATION:
+            if batch_id and hasattr(window, "review_batch"):
+                return bool(window.review_batch(batch_id))
+            return False
+        if hasattr(window, "show_page"):
+            return bool(window.show_page(where.stage))
+        return False
 
     # ------------------------------------------------------------------
     # Generation
@@ -1616,11 +1794,6 @@ class ReportsPage(WorkflowPage):
             self.select_template_button,
             base and selected and not rosterless,
             no_list if base and selected else why,
-        )
-        set_available(
-            self.validate_button,
-            ready and selected and not rosterless,
-            no_list if ready and selected else why,
         )
         set_available(self.layout_button, database is not None, "Open a project first.")
         set_available(self.preview_button, ready and selected, why)

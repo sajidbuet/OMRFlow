@@ -23,8 +23,9 @@ On the **Reports** stage:
 
 1. The set's attendance workbook is normally already bound as its result
    template. **Select Template…** to choose a different workbook.
-2. **Validate** checks the template against the roster and results, and says
-   what is missing rather than producing a partial report.
+2. The panel on the right shows whether the selected set is **ready for
+   final export**, and lists every issue (blocking ones first) with where it
+   is fixed. Double-click an issue to go there.
 3. **Report Layout…** configures the header, logo, fonts and page setup.
 4. **Preview** shows what will be written.
 5. **Generate XLSX** writes the workbook to the project's `exports\` folder.

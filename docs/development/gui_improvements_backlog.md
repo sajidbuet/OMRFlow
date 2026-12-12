@@ -9,7 +9,7 @@ Status key: **Open** · **Done (commit)** · **Dropped (reason)**
 
 ---
 
-## R1 · Reports: the "Validate" button is unclear — Open
+## R1 · Reports: the "Validate" button is unclear — Done (feature/gui-improvements)
 
 **What it does today** (`src/omr_scanner/gui/reports/page.py`, `validate_selected`):
 
@@ -37,6 +37,10 @@ Status key: **Open** · **Done (commit)** · **Dropped (reason)**
 4. **The Issue table doesn't show which issues block.** Blocking and warning
    rows look the same; only the tooltip on a warning row says
    "Warning only - does not block export".
+
+**Found while fixing it:** clicking a set in the table did not refresh the
+right-hand panel (only a table reload did), so it kept saying "Select a set to
+see its readiness" - which is why Validate looked necessary. Fixed too.
 
 **Proposed change:**
 
