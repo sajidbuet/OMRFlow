@@ -34,9 +34,9 @@ criteria are met, `pytest`, `ruff` and `mypy` all pass,
 | 7 | Candidate & Attendance Reconciliation | Implemented; testing in progress |
 | 8 | Answer-Key & Scoring Engine | Implemented; testing in progress |
 | 9 | Result Management & Reporting | Implemented; testing in progress |
-| 10 | Integration, Recovery & Production Hardening | Implemented; 100,000-sheet acceptance run pending |
-| **11A** | **Alpha Release Infrastructure** | **Implemented — validation pending** (clean-machine test run; its manual steps outstanding) |
-| 11B | Real-Data Qualification & Beta Release | **Pending** |
+| 10 | Integration, Recovery & Production Hardening | Implemented; real-scan 100,000-sheet acceptance campaign designed (see [below](#phase-10--the-100000-sheet-acceptance-run-from-real-scans)), run pending |
+| **11A** | **Alpha Release Infrastructure** | **Implemented — validation pending** (clean-machine test run; installed on Windows 10 by the owner; an end-to-end run on the installed build outstanding) |
+| 11B | Real-Data Qualification & Beta Release | **In progress** - real examinations processed ([evidence](#real-data-evidence)); independent golden-result verification outstanding |
 | 11C | Release Candidate & Stable Release | **Pending** |
 
 Per-phase detail for 0–10: `development/ROADMAP.md` and the
@@ -44,10 +44,78 @@ Per-phase detail for 0–10: `development/ROADMAP.md` and the
 
 ---
 
-## Next development target — v0.1.1-alpha.0
+## Real-data evidence
 
-**Status: in development (not released).** Source builds report
-`0.1.1-alpha.0` since 2026-10-01. Baseline: `v0.1.0-alpha.2` plus the
+Recorded 2026-12-12. These are examinations that were really scanned and
+really administered. What they show, and what they do not:
+
+| Evidence | What was processed | Shown | Not yet shown |
+|---|---|---|---|
+| **6,400-sheet real set** (`0.1.1-alpha.2`, 2026-12-05) | 6,400 real scanned sheets driven through Scan, Attendance and Resolve, with one attendance workbook per set | Whole application at cohort size: the freezes it caused were removed, and 11 of 16 registration failures were recovered by manual alignment ([release notes](https://github.com/sajidbuet/OMRFlow/blob/main/docs/release/RELEASE_NOTES_0.1.1-alpha.2.md)) | Results compared with an independent expected set |
+| **Lab testing of `0.1.1-alpha.2`** (`0.1.1-alpha.3`) | The same real set, in the lab | 278 sheets printed off their corner markers are read from the printing ([release notes](https://github.com/sajidbuet/OMRFlow/blob/main/docs/release/RELEASE_NOTES_0.1.1-alpha.3.md)) | - |
+| **BTCL examination** (December 2026) | 2,062 real scans, two sets, one combined attendance workbook (`ALL-SETS`, 5,439 registered candidates), three scan batches in one session | End to end on real data, from scan to a final-export-ready result. The project as checked on 2026-12-12: 2,059 effective scripts, **2,059 scored** (Set 1: 1,035; Set 2: 1,024), 3,379 absent, 1 that cannot be scored, 4 sheets rejected, excluded or deferred. Rejection, rescan, expulsion and reconciliation were all exercised on real cases. The *Reports* readiness check reports *Ready for final export*. The results are being published by the examination office | An **independent** check of the stored marks against expected results worked out separately. That check is the Beta exit criterion below. |
+
+**Consequence for Phase 11B.** The "real attendance workbook" and "real
+scanned cohort" rows of the qualification matrix are now met. The
+"golden-result verification" row is not: a published result that looks
+right is not yet an independently verified one. A sanitised extract of the
+BTCL examination, with marks recomputed by someone other than OMRFlow, is
+the obvious first golden reference dataset.
+
+---
+
+## Phase 10 — the 100,000-sheet acceptance run from real scans
+
+**Status: designed and tooled; the full run is pending.** Phase 10 stays
+open until the campaign below reports `QUALIFIED`.
+
+The existing campaign (`python -m omr_scanner.tools.phase10_qualification`,
+[method](https://github.com/sajidbuet/OMRFlow/blob/main/docs/phase10_qualification.md))
+gains a real-scan dataset: `--real-scans <folder>`. Each of the 100,000 logical
+sheets is one of the 2,062 real BTCL scans. Which scan it is depends only on
+the seed and the sheet's index, so sheet 41,207 is the same scan in every
+run, and every scan is used about 48 times. Scans are hard-linked into
+each chunk folder, never re-encoded, so recognition reads the scanner's own
+bytes. 1% are truncated copies, to stand for damaged files. Everything else
+is unchanged:
+
+- an uninterrupted reference run (`R0`), plus one fresh project per forced
+  kill at 1, 25, 50, 75 and 99% committed (`K01`-`K99`);
+- the same fifteen release-blocking assertions, including no lost or
+  re-decided committed result, no re-submission after a resume, no orphan
+  worker, SQLite integrity, and every sheet's decision identical to `R0`.
+
+```powershell
+python -m omr_scanner.tools.phase10_qualification run `
+    --output-dir F:\OMRFlow-qualification-real `
+    --template F:\BTCL-OMRFlow\BTCL_AD-v3\templates\BTCL.omrt `
+    --real-scans F:\BTCL-OMRFlow\All-Scans
+```
+
+Measured on the development machine (32 threads, 16 workers), from a
+400-sheet probe: 21.1 sheets per second and about 219 KB of database per
+sheet. That makes about 80 minutes per 100,000-sheet run, about 12 hours for
+the campaign, and about 60 GB of free disk at peak. The output folder must be
+on the same drive as the scans. The machine must be otherwise idle: in a
+1,000-sheet trial on 2026-12-12, another program's memory use exhausted the
+Windows commit limit and recognition workers failed to allocate memory.
+
+**What it adds over the synthetic campaign:** real scanner images at their
+real size (about 10 MB each), real print offsets and real marks. **What it
+still does not show:** recognition accuracy, because there is no independent
+ground truth and each scan is repeated. It also does not cover power loss
+or network shares.
+
+---
+
+## The `0.1.1` line
+
+**Status: Alpha releases published.**
+[`v0.1.1-alpha.0`](https://github.com/sajidbuet/OMRFlow/releases/tag/v0.1.1-alpha.0)
+(2026-12-01), `v0.1.1-alpha.1` (2026-12-02) and `v0.1.1-alpha.2` (2026-12-05)
+are published as pre-releases. Source builds report `0.1.1-alpha.3`, which is
+not yet tagged. The history below is how the line began: source builds
+reported `0.1.1-alpha.0` from 2026-10-01. Baseline: `v0.1.0-alpha.2` plus the
 unreleased work on `main` (Reject & Rescan, the Attendance workstation, the
 Answer Key rework; schema 12). `0.1.0-alpha.2` remains the released
 finite-batch Alpha.
@@ -67,9 +135,15 @@ Implemented in the revised ten-phase sequence (release `ROADMAP.md` §5.1):
 | 9 — Automated qualification (no migration) | ✅ merged into `main` (`459c65b`) | ✅ passing, incl. harness failure paths, the self-test and an endurance campaign (stress) | ✅ **`QUALIFIED`** - release-scale intake campaign at `542b2af`: 3 scanner processes, 10,189 files, 16 / 16 assertions, crash cases 1–15, endurance A–E (synthetic, local disk, source build) | ❌ not performed | ❌ not performed | ❌ not performed |
 | 10 — SMB / installed build / release gate (no migration) | ✅ tooling merged into `main` (`da05d99`) | ✅ passing; on the **installed** candidate: live intake with real kills (16/16 assertions, crash cases 1–15), S1/S2/S3/R1, upgrades from `v0.1.0-alpha.2` and schema 12, packaging and installer checks | ✅ installed-build campaign at small scale (2 sources, ~250 files) - the best small-run verdict | ❌ **not performed** - needs a second Windows machine; procedure and tooling ready | ❌ not performed | ❌ not performed |
 
-**Release gate for `0.1.1-alpha.0`: not met** - the real SMB qualification
-(required) has not been run, and the release checklist cannot be completed
-until it has. Nothing has been tagged or published. Evaluated by
+**Network shares (SMB): deferred for this release line** by the owner's
+decision of 2026-12-12. The real network-share qualification is not run for
+the `0.1.1` releases. Intake from a network share stays unsupported, and
+scans are processed from local folders. It will be revisited if a real
+100,000-sheet scanning operation is planned, because that is when several
+scanners writing to a share becomes likely. (Originally this gate was
+recorded as: "Release gate for `0.1.1-alpha.0`: not met - the real SMB
+qualification (required) has not been run". It was waived for
+`0.1.1-alpha.0` by the [release decision](https://github.com/sajidbuet/OMRFlow/blob/main/development/releases/0.1.1-alpha.0/RELEASE_DECISION.md).) Evaluated by
 `python -m tools.release_validation.release_gate` from
 `docs/release/validation/0.1.1-alpha.0-release-gate/`.
 
@@ -225,8 +299,10 @@ for external evaluation while production qualification remains incomplete.
   multiprocessing worker path have been exercised only from source, never
   from the installer. `packaging/sandbox/Complete-ManualChecks.ps1` walks
   through these and records the answers into the same report.
-- 🟠 **Windows 10.** Built and tested on Windows 11; the clean-machine run
-  was on a Windows 11 image.
+- ✅ **Windows 10.** The project owner reports that the current build
+  (`0.1.1-alpha.3`) installs without difficulty on a Windows 10 lab PC
+  (2026-12-12). Development, automated tests and the clean-machine run are
+  on Windows 11; no Windows 10 test record is kept in the repository.
 - ⚪ **Code signing.** Not configured; SmartScreen warns. A Phase 11C item.
   Note that the sandbox has networking disabled, so SmartScreen could not
   appear there at all and its wording remains unverified.
@@ -370,16 +446,18 @@ identifier, code, description and display order.
 
 Covered by 116 automated tests plus an end-to-end GUI check.
 
-### Part 2 — Per-set attendance and set-aware reporting · **Implemented; synthetic testing only**
+### Part 2 — Per-set attendance and set-aware reporting · **Implemented; used on real data**
 
 One attendance workbook per set; that workbook becoming the set's result
 template; a roll-wise result built on it; and a merit-wise sheet copied from
 the completed roll-wise sheet with absentees removed and the rest ordered by
 merit.
 
-**Pending:** real-data validation using representative attendance
-workbook(s) and scanned cohort(s). No real attendance workbook and no real
-scanned cohort has been processed end to end.
+**Real data (2026-12):** per-set attendance workbooks with the 6,400-sheet
+real set, and one combined workbook (`ALL-SETS`, two sets) for the BTCL
+examination. Both were processed end to end ([evidence](#real-data-evidence)).
+**Pending:** an independent check of the generated roll-wise and merit-wise
+workbooks against expected results.
 
 See [Examination Sets](Examination-Sets).
 
@@ -418,7 +496,7 @@ What each release channel requires. Used by
 | Upgrade compatibility (basic) | ✅ Migrations tested; no prior release to upgrade from |
 | Documentation | ✅ Partial is acceptable at Alpha |
 | Accessibility (initial) | ✅ Keyboard, focus, contrast, high-DPI verified; screen reader not tested |
-| 100k-sheet qualification | ⚪ Optional at Alpha; harness ready, not run |
+| 100k-sheet qualification | ⚪ Optional at Alpha; harness ready, not run (since 2026-12-12 it can also run from real scans - [Phase 10](#phase-10--the-100000-sheet-acceptance-run-from-real-scans)) |
 | Known release-blocking defects | ✅ None known, and documented as such |
 
 The clean-machine test has been run and its automated portion passed. What

@@ -12,8 +12,9 @@
 
 **About those Windows versions.** Windows 10 1809 is the floor the bundled Qt
 runtime supports, and the installer refuses to run below it. OMRFlow has been
-built and tested on **Windows 11**. Windows 10 is expected to work but has not
-been tested — if you use it, please
+built and tested on **Windows 11**. On **Windows 10**, the owner reports that
+`0.1.1-alpha.3` installs without difficulty on a lab PC (2026-12-12). If you
+use another Windows 10 machine, please
 [say whether it worked](https://github.com/sajidbuet/OMRFlow/issues/new/choose).
 
 32-bit Windows and Windows on ARM are not supported.
