@@ -14,6 +14,11 @@ produced them, because that is how the work was sequenced and how
 
 ### Fixed
 
+- **Reports: export no longer blocked by "No common candidate list has been
+  imported" when one is.** The stage read the list only when the project was
+  opened, so a list imported or re-imported on Attendance afterwards was not
+  seen. It is now re-read every time the stage refreshes.
+
 - **Results and Attendance no longer freeze on a large cohort.** Filling a
   table of thousands of rows re-measured every column for every cell; columns
   are now sized once per fill (shared `gui/table_fill.bulk_fill`). Search
@@ -67,6 +72,14 @@ produced them, because that is how the work was sequenced and how
   warning; the rules read as one line (`Correct +1.00 · Blank 0.00 · …`).
 
 ### Added
+
+- **Attendance: Mark Expelled... under the table, and an Expelled count.** The
+  expel command was only in the detail panel, below the scan, and was hard to
+  find. It is now beside *Previous unresolved*, always in view. With a
+  candidate selected it expels that one; with none selected it asks for a
+  Student ID, so any candidate on the list can be expelled - also one not
+  shown under *Exceptions only*. A red **Expelled** chip beside *Rejected*
+  counts expelled candidates (students, not sheets); clicking it lists them.
 
 - **Keyboard:** Ctrl+1 ... Ctrl+9 open the workflow stages, Ctrl+PgUp /
   Ctrl+PgDn step to the previous / next stage, and **F1** (Help > Keyboard

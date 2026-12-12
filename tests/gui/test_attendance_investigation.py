@@ -951,6 +951,97 @@ class TestExpellingFromAttendance:
         )
 
 
+class TestMarkExpelledInView:
+    """The expel command in view, and an *Expelled* count beside *Rejected*.
+
+    Reported 2026-12-12: the expel option could not be found, and the number
+    of expelled students was not shown. The chip counts students, not sheets.
+    """
+
+    def test_the_button_is_under_the_table_and_expels_the_selection(
+        self, page: AttendancePage, monkeypatch
+    ):
+        from omr_scanner.services import scan_lifecycle
+
+        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *_a: True)
+        page.status_filter.setCurrentIndex(0)
+        select(page, "170504")
+        button = page.mark_expelled_button
+        assert button.text() == "Mark Expelled..."
+        assert button.isEnabled()
+        button.click()
+        assert "170504" in scan_lifecycle.expelled_candidates(
+            page.database, page.state.batch_id
+        )
+
+    def test_with_nothing_selected_it_asks_for_a_student_id(
+        self, page: AttendancePage, monkeypatch
+    ):
+        """A matched candidate is not listed under *Exceptions only*."""
+        from omr_scanner.services import scan_lifecycle
+
+        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *_a: True)
+        monkeypatch.setattr(page, "ask_candidate_to_expel", lambda: "170504")
+        page.status_filter.setCurrentIndex(1)  # Exceptions only
+        page.table.clearSelection()
+        page.table.setCurrentCell(-1, -1)
+        page._update_enabled()
+        assert page.mark_expelled_button.isEnabled()
+        page.mark_expelled_button.click()
+        assert "170504" in scan_lifecycle.expelled_candidates(
+            page.database, page.state.batch_id
+        )
+
+    def test_an_unknown_student_id_is_refused(self, page: AttendancePage, monkeypatch):
+        from PySide6.QtWidgets import QMessageBox
+
+        from omr_scanner.services import scan_lifecycle
+
+        warned: list[object] = []
+        monkeypatch.setattr(QMessageBox, "warning", lambda *a, **_k: warned.append(a))
+        monkeypatch.setattr(page, "ask_candidate_to_expel", lambda: "999999")
+        page.table.clearSelection()
+        page.table.setCurrentCell(-1, -1)
+        assert page.mark_expelled_by_id() is False
+        assert warned
+        assert not scan_lifecycle.expelled_candidates(page.database, page.state.batch_id)
+
+    def test_cancelling_the_question_changes_nothing(
+        self, page: AttendancePage, monkeypatch
+    ):
+        from omr_scanner.services import scan_lifecycle
+
+        monkeypatch.setattr(page, "ask_candidate_to_expel", lambda: None)
+        page.table.clearSelection()
+        page.table.setCurrentCell(-1, -1)
+        assert page.mark_expelled_by_id() is False
+        assert not scan_lifecycle.expelled_candidates(page.database, page.state.batch_id)
+
+    def test_the_expelled_chip_counts_students_beside_rejected(
+        self, page: AttendancePage, monkeypatch
+    ):
+        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *_a: True)
+        keys = list(page._chips)
+        assert keys.index("expelled") == keys.index("rejected") + 1
+        assert page._chips["expelled"].text().endswith("  0")
+        page.status_filter.setCurrentIndex(0)
+        select(page, "170504")
+        assert page.mark_candidate_expelled() is True
+        assert page._chips["expelled"].text() == "Expelled  1"
+        assert page._chips["rejected"].text() == "Rejected  1"  # the cancelled sheet
+
+    def test_the_chip_lists_only_expelled_candidates(
+        self, page: AttendancePage, monkeypatch
+    ):
+        monkeypatch.setattr(page, "confirm_candidate_expelled", lambda *_a: True)
+        page.status_filter.setCurrentIndex(0)
+        select(page, "170504")
+        assert page.mark_candidate_expelled() is True
+        page.filter_by_chip("expelled")
+        assert [e.candidate_id for e in page.state.entries] == ["170504"]
+        assert page._chips["expelled"].isChecked()
+
+
 class TestCandidateWasExpelledButton:
     def test_confirm_cancels_the_script_and_records_it(
         self, qtbot, page: AttendancePage, monkeypatch

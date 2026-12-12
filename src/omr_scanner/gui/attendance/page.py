@@ -139,6 +139,7 @@ from omr_scanner.gui.ui_scale import (
     set_scaled_stylesheet,
 )
 from omr_scanner.gui.widgets import CollapsibleSection
+from omr_scanner.gui.widgets.buttons import set_available
 from omr_scanner.gui.widgets.empty_state import EmptyStateOverlay
 from omr_scanner.services import (
     load_template,
@@ -294,6 +295,9 @@ EXPELLED_STATUS = "✖ Expelled"
 """Rows with a script whose Student ID or set an operator corrected, or that
 a reviewer assigned to a candidate."""
 DEFERRED_SHEETS = "Deferred sheets"
+EXPELLED_CANDIDATES = "Expelled candidates"
+"""Candidates recorded as expelled: the *Expelled* chip's view."""
+MARK_EXPELLED_TEXT = "Mark Expelled..."
 
 REJECTED_FOR_RESCAN_GUIDE = (
     "Awaiting a rescan, so the results wait for it. Wrong category chosen? "
@@ -346,6 +350,7 @@ _STATUS_FILTERS: tuple[tuple[str, tuple[ReconciliationStatus, ...]], ...] = (
     ("Matched", (ReconciliationStatus.MATCHED,)),
     ("Absent, confirmed", (ReconciliationStatus.ABSENT_CONFIRMED,)),
     (CHANGED_BY_OPERATOR, ()),
+    (EXPELLED_CANDIDATES, ()),
     (REJECTED_SHEETS, ()),
     (DEFERRED_SHEETS, ()),
 )
@@ -449,6 +454,7 @@ _CHIP_FILTERS: dict[str, str] = {
     "unrecognised": "Unrecognised ID",
     "duplicate": "Duplicate scripts",
     "rejected": REJECTED_SHEETS,
+    "expelled": EXPELLED_CANDIDATES,
     "deferred": DEFERRED_SHEETS,
 }
 """Which status filter each summary chip selects."""
@@ -745,7 +751,15 @@ class AttendancePage(WorkflowPage):
                 "Rejected",
                 "Sheets rejected / excluded from this exam's results, or "
                 "awaiting a rescan - kept, never deleted, not counted as "
-                "scripts. A rejection made by mistake is undone from here.",
+                "scripts. A rejection made by mistake is undone from here. "
+                "An expelled candidate's cancelled sheet is counted here too.",
+            ),
+            (
+                "expelled",
+                "Expelled",
+                "Candidates recorded as expelled (students, not sheets). Their "
+                "scripts are cancelled and the results show EXPELLED instead of "
+                "a mark. Record one with Mark Expelled... below the table.",
             ),
             (
                 "deferred",
@@ -851,6 +865,19 @@ class AttendancePage(WorkflowPage):
         self.table_count_label.setTextFormat(Qt.TextFormat.RichText)
         self.table_count_label.setWordWrap(True)
         footer.addWidget(self.table_count_label, stretch=1)
+        # Here, always in view: the same command lower in the detail panel
+        # ("Candidate was expelled") sits below the scan and was not found.
+        self.mark_expelled_button = QPushButton(MARK_EXPELLED_TEXT)
+        self.mark_expelled_button.setObjectName("markExpelledButton")
+        self.mark_expelled_button.setToolTip(
+            "Record a candidate as expelled: the selected one, or - with none "
+            "selected - any candidate by Student ID. Every script of theirs is "
+            "cancelled (a sheet rejected for a rescan is taken back first), the "
+            "results show EXPELLED instead of a mark, and the Expelled count "
+            "above goes up. You are asked to confirm."
+        )
+        self.mark_expelled_button.clicked.connect(self.mark_expelled_by_id)
+        footer.addWidget(self.mark_expelled_button)
         self.previous_unresolved_button = QPushButton("Previous unresolved")
         self.previous_unresolved_button.setObjectName("previousUnresolvedEntryButton")
         self.previous_unresolved_button.setToolTip(
@@ -874,6 +901,7 @@ class AttendancePage(WorkflowPage):
         self.export_view_button.clicked.connect(self.prompt_export_view)
         footer.addWidget(self.export_view_button)
         for button in (
+            self.mark_expelled_button,
             self.previous_unresolved_button,
             self.next_unresolved_button,
             self.export_view_button,
@@ -2040,6 +2068,7 @@ class AttendancePage(WorkflowPage):
             # Sheets, not entries: a rejected sheet is in no entry at all.
             # Excluded and awaiting a rescan: both are listed under the chip.
             "rejected": scope.excluded + scope.rescan_required if counts and scope else None,
+            "expelled": len(self._expelled) if counts else None,
             "deferred": scope.deferred if counts and scope else None,
         }
         for key, chip in self._chips.items():
@@ -2273,6 +2302,12 @@ class AttendancePage(WorkflowPage):
         wanted = keep if keep is not None else (selected.candidate_id if selected else None)
         row = fallback_row if fallback_row is not None else self.table.currentRow()
 
+        # Before any early return: the Expelled chip counts it in every view.
+        self._expelled = (
+            scan_lifecycle.expelled_candidates(database, self.state.batch_id)
+            if database is not None and self.state.batch_id is not None
+            else frozenset()
+        )
         view = self._disposition_view()
         self.state.dispositions = []
         if database is None or roster is None or self.state.batch_id is None:
@@ -2295,11 +2330,10 @@ class AttendancePage(WorkflowPage):
             )
             if self.status_filter.currentText() == CHANGED_BY_OPERATOR:
                 self.state.entries = self._changed_by_operator(self.state.entries)
-        self._expelled = (
-            scan_lifecycle.expelled_candidates(database, self.state.batch_id)
-            if database is not None and self.state.batch_id is not None
-            else frozenset()
-        )
+        if self.status_filter.currentText() == EXPELLED_CANDIDATES:
+            self.state.entries = [
+                entry for entry in self.state.entries if entry.candidate_id in self._expelled
+            ]
         self._rebuild_table()
         self._restore_selection(
             wanted, row if keep_inspector or advance else None, keep_inspector
@@ -3756,9 +3790,75 @@ class AttendancePage(WorkflowPage):
         )
         return answer == QMessageBox.StandardButton.Yes
 
-    def mark_candidate_expelled(self) -> bool:
-        """*Candidate was expelled*: cancel every script of theirs, then record it."""
+    def ask_candidate_to_expel(self) -> str | None:
+        """Ask which candidate to expel. ``None`` when cancelled. A test answers it."""
+        from PySide6.QtWidgets import QInputDialog
+
+        text, ok = QInputDialog.getText(
+            self,
+            "Mark a candidate expelled",
+            "Student ID of the candidate to record as EXPELLED:\n\n"
+            "(Any candidate on the list - shown in this view or not. You are "
+            "asked to confirm next.)",
+        )
+        value = text.strip()
+        return value if ok and value else None
+
+    def _entry_for_candidate(self, candidate_id: str) -> ReconciliationEntry | None:
+        """This session's entry for one registered candidate, whatever the filter."""
+        database = self.database
+        roster = self.state.roster
+        if database is None or roster is None or self._scope_id() is None:
+            return None
+        found = session_scope.entries(
+            database,
+            roster.roster_id,
+            self._scope_id() or "",
+            filters=reconciliation_store.EntryFilter(search=candidate_id),
+        )
+        return next(
+            (e for e in found if e.candidate_id == candidate_id and e.is_registered), None
+        )
+
+    def _can_expel(self, entry: ReconciliationEntry | None) -> bool:
+        return (
+            bool(entry and entry.candidate_id and entry.is_registered)
+            and not (entry is not None and self._is_expelled(entry))
+        )
+
+    def mark_expelled_by_id(self) -> bool:
+        """*Mark Expelled...*: the selected candidate, else one typed in.
+
+        So a candidate who is not in the current view - a matched candidate
+        under *Exceptions only* - can be expelled without hunting for the row.
+        """
         entry = self._selected_entry()
+        if self._can_expel(entry):
+            return self.mark_candidate_expelled()
+        candidate_id = self.ask_candidate_to_expel()
+        if candidate_id is None:
+            return False
+        found = self._entry_for_candidate(candidate_id)
+        if found is None:
+            QMessageBox.warning(
+                self,
+                "Candidate not found",
+                f"{candidate_id} is not on this examination's candidate list. Check "
+                "the Student ID; to expel a sheet whose ID was not read, select "
+                "it under Rejected / Unrecognised and use Expel Candidate...",
+            )
+            return False
+        if self._is_expelled(found):
+            QMessageBox.information(
+                self, "Already expelled", f"{candidate_id} is already recorded as expelled."
+            )
+            return False
+        return self.mark_candidate_expelled(found)
+
+    def mark_candidate_expelled(self, entry: ReconciliationEntry | None = None) -> bool:
+        """*Candidate was expelled*: cancel every script of theirs, then record it."""
+        if entry is None:
+            entry = self._selected_entry()
         database = self.database
         roster = self.state.roster
         if (
@@ -3977,11 +4077,23 @@ class AttendancePage(WorkflowPage):
         self.attendance_button.setEnabled(registered)
         self.dismiss_button.setEnabled(bool(entry and entry.status.is_exception))
         self.expelled_button.setEnabled(
-            bool(entry and entry.candidate_id and entry.is_registered)
-            and writable
-            and bool(self.state.operator)
-            and not (entry is not None and self._is_expelled(entry))
+            self._can_expel(entry) and writable and bool(self.state.operator)
         )
+        # Available with no selection too: it then asks for a Student ID.
+        can_mark = (
+            writable
+            and bool(self.state.operator)
+            and has_roster
+            and self.state.batch_id is not None
+            and not self._roster_ignored()
+        )
+        if not self.state.operator:
+            why = "Set the reviewer's name first (the footer's Reviewer)."
+        elif not has_roster or self.state.batch_id is None:
+            why = "Import the candidate list and reconcile a batch first."
+        else:
+            why = "This view is read-only."
+        set_available(self.mark_expelled_button, can_mark, why)
         self.inspect_button.setEnabled(self._selected_scan_id() is not None)
         lead = self._selected_lead()
         self.lead_button.setEnabled(lead is not None)
@@ -4182,6 +4294,7 @@ def _paint_chip(chip: QPushButton, key: str, value: int) -> None:
         "absent": Color.STATUS_ERROR,
         "duplicate": Color.STATUS_ERROR,
         "rejected": Color.TEXT_SECONDARY,
+        "expelled": Color.STATUS_ERROR,
         "deferred": Color.STATUS_BUSY,
     }[key]
     chip.setStyleSheet(f"color: {colour};" if value else f"color: {Color.TEXT_TERTIARY};")

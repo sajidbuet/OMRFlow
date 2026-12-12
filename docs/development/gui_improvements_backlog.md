@@ -111,6 +111,17 @@ see its readiness" - which is why Validate looked necessary. Fixed too.
 - **To do:** reproduce in a full run, then fix either the test's sizing
   assumptions or the windows themselves.
 
+## R7 · Reports: "No common candidate list" while one is imported — Done (feature/gui-improvements)
+
+- Reported 2026-12-12. The list was read only when the project opened; it is
+  now re-read on every refresh. Commit 30549d1.
+
+## R8 · Attendance: expel hard to find; no expelled count — Done (feature/gui-improvements)
+
+- Reported 2026-12-12 (urgent). *Mark Expelled...* now sits under the table;
+  an *Expelled* chip beside *Rejected* counts expelled students and lists
+  them when clicked.
+
 ---
 
 ## R6 · A recognition worker that dies takes the whole batch down — Open
