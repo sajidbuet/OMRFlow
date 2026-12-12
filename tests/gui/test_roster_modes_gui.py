@@ -18,7 +18,7 @@ from tests.gui.test_reports_page import (  # noqa: F401 - fixtures
 )
 
 from omr_scanner.gui.project_config_dialog import ProjectConfigDialog
-from omr_scanner.services import roster_mode, rosterless_results
+from omr_scanner.services import reconciliation_store, roster_mode, rosterless_results
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from pathlib import Path
@@ -189,3 +189,35 @@ def test_the_common_row_names_the_sets_their_keys_and_the_candidates(
     assert "Verified (Set A rev 1)" in cells
     assert row.candidate_count == 3
     assert "3" in cells
+
+
+def test_a_common_list_imported_after_opening_is_seen(
+    project_session: ProjectSession, reports_page: ReportsPage
+):
+    """The page read no list when the project opened; one was imported since.
+
+    Reported on 2026-12-12: export was blocked with "No common candidate list
+    has been imported" while the list was imported and active, because the
+    page read the list only when the project was opened.
+    """
+    database = project_session.database
+    roster_mode.set_roster_mode(database, roster_mode.RosterMode.COMMON, set_by=OPERATOR)
+    active = reconciliation_store.active_roster(database, None)
+    assert active is not None
+    reports_page.state.roster_id = None  # as read before the import
+    reports_page.refresh_table()
+    (row,) = reports_page.state.sets
+    assert "No common candidate list" not in row.blocker
+    assert reports_page.state.roster_id == active.roster_id
+
+
+def test_a_re_imported_list_replaces_the_one_read_at_opening(
+    project_session: ProjectSession, reports_page: ReportsPage
+):
+    database = project_session.database
+    roster_mode.set_roster_mode(database, roster_mode.RosterMode.COMMON, set_by=OPERATOR)
+    active = reconciliation_store.active_roster(database, None)
+    assert active is not None
+    reports_page.state.roster_id = active.roster_id + 1_000  # an old, replaced list
+    reports_page.refresh_table()
+    assert reports_page.state.roster_id == active.roster_id

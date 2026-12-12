@@ -640,6 +640,11 @@ class ReportsPage(WorkflowPage):
         if database is None:
             self.state.sets = []
         else:
+            # Re-read every time: a candidate list imported (or re-imported)
+            # on the Attendance stage after the project was opened must be
+            # seen here, not the one - or the none - there was at opening.
+            roster = reconciliation_store.active_roster(database, None)
+            self.state.roster_id = roster.roster_id if roster else None
             self.state.sets = self._build_rows(database)
         self._rebuild_table()
         self._restore_selection(selected)
