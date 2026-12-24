@@ -33,3 +33,27 @@ future CI deploy would use a `CLOUDFLARE_API_TOKEN` repository secret.
 `.wrangler/`, `.dev.vars*`, `.env*` and `site-dist/` are git-ignored.
 
 Images in `assets/` are copies of `docs/images/` and the branding folder.
+
+## The SAJID Lab menu
+
+The "Developed by SAJID Lab" menu in the home page's header is a component of
+the MAVILERA source repository, `site/lab-menu/`. This prints it as one
+fragment (style, markup, script):
+
+```powershell
+node site/lab-menu/lab-menu.mjs omrflow             # in the MAVILERA source repository
+```
+
+To update it, replace the three generated parts of `index.html`, each marked by
+a comment: the component's rules in the page's `<style>`, the `<details>` at the
+end of the header row, and the last `<script>`. The rules after the component's
+map its colours to this page's and place it in the header; keep those. The logos
+are written into the markup, so the menu needs no other file or request.
+The code signing policy page has a header of its own and does not carry the menu.
+
+**Logos.** The logos of SAJID Lab, OMRFlow, MAVILERA, SIMILERA, DE-FLA and
+AbsenteeFlow are the author's marks. They are shown to link the lab's website
+and its tools and are not covered by this repository's MIT License. The SIMILERA
+icon carries its own notice: Copyright (c) 2026 Sajid Muhaimin Choudhury, all
+rights reserved. The menu's style and script carry their own notice (Apache
+License, Version 2.0).
