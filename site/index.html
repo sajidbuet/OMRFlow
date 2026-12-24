@@ -96,7 +96,9 @@ p { margin: 0 0 1em; max-width: var(--measure); }
 .site-nav { display: flex; gap: clamp(.75rem, 2.5vw, 1.75rem); align-items: center; flex-wrap: wrap; font-size: var(--step--1); }
 .site-nav a { text-decoration: none; color: var(--ink-2); }
 .site-nav a:hover { color: var(--ink); text-decoration: underline; text-decoration-color: var(--mark); }
-.theme-toggle { background: none; border: 1px solid var(--dropout-strong); color: var(--ink-2); border-radius: 999px; padding: .2rem .7rem; font: inherit; font-size: var(--step--1); cursor: pointer; }
+/* an icon without a label or a frame; its name for screen readers and its tooltip say what it does */
+.theme-toggle { display: inline-flex; align-items: center; justify-content: center; min-width: 2.25rem; min-height: 2.25rem; padding: 0; background: none; border: 0; color: var(--ink-2); border-radius: 999px; font: inherit; font-size: var(--step--1); cursor: pointer; }
+.theme-toggle:hover { background: var(--paper-2); color: var(--ink); }
 @media (max-width: 40rem) { .site-nav .opt { display: none; } }
 
 /* ---- hero ---- */
@@ -273,13 +275,18 @@ code, kbd { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; fon
 .site-head .wrap { position: relative; }
 .site-nav { margin-inline-start: auto; }
 /* this header has room for "Developed by" further down than the component's 1180px */
-@media (min-width: 68.01rem) { .lm-by { display: inline; } }
-@media (max-width: 55rem) {
+@media (min-width: 61rem) { .lm-by { display: inline; } }
+/* the links take a row of their own, from edge to edge, only where one row cannot hold them */
+@media (max-width: 52.49rem) {
   .site-head .wrap { flex-wrap: wrap; padding-block: .5rem; row-gap: .2rem; }
-  .site-nav { order: 3; flex-basis: 100%; margin: 0; }
-  .lm { margin-inline-start: auto; }
+  .site-nav { order: 3; flex: 1 0 100%; justify-content: space-between; margin: 0; }
+  .theme-toggle { margin-inline-start: auto; }
 }
 @media (max-width: 599px) { .lm summary { padding-inline: .7rem; } }
+@media (max-width: 359px) { .site-head .wrap { column-gap: .25rem; } }
+/* the smallest screens (and strong zoom): no theme button, so that the two logos keep one row */
+@media (max-width: 319px) { .theme-toggle { display: none; } .lm { margin-inline-start: auto; } }
+@media (max-width: 279px) { .brand img { width: 76px; } .lm summary { padding-inline: .5rem; } }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 </style>
@@ -296,8 +303,8 @@ code, kbd { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; fon
       <a class="opt" href="#status">Status</a>
       <a href="#download">Download</a>
       <a href="https://github.com/sajidbuet/OMRFlow">GitHub</a>
-      <button class="theme-toggle" type="button" id="themeToggle" aria-label="Switch colour theme">Theme</button>
     </nav>
+    <button class="theme-toggle" type="button" id="themeToggle" aria-label="Switch colour theme" title="Switch colour theme"><span aria-hidden="true">◐</span></button>
     <!-- SAJID Lab menu, generated: node site/lab-menu/lab-menu.mjs omrflow (MAVILERA source repository; site/README.md).
          The logos are the author's marks, not under this repository's MIT License.
          SIMILERA icon: Copyright (c) 2026 Sajid Muhaimin Choudhury. Artwork: all rights reserved. -->
